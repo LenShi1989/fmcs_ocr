@@ -29,6 +29,30 @@ import pytesseract
 
 
 # ---------------------------------------------------------------------------
+# Tesseract-OCR path auto-detection
+# pytesseract 只是包裝器，tesseract.exe 必須獨立存在於目標機器。
+# 優先順序：exe 旁的 Tesseract-OCR 資料夾 → 常見系統安裝路徑 → PATH
+# ---------------------------------------------------------------------------
+
+def _setup_tesseract():
+    if getattr(sys, 'frozen', False):
+        _base = os.path.dirname(sys.executable)
+        _bundled = os.path.join(_base, "Tesseract-OCR", "tesseract.exe")
+        if os.path.isfile(_bundled):
+            pytesseract.pytesseract.tesseract_cmd = _bundled
+            return
+    for _p in [
+        r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+        r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+    ]:
+        if os.path.isfile(_p):
+            pytesseract.pytesseract.tesseract_cmd = _p
+            return
+
+_setup_tesseract()
+
+
+# ---------------------------------------------------------------------------
 # Unicode text overlay helper (cv2.putText 不支援中文，改用 PIL)
 # ---------------------------------------------------------------------------
 

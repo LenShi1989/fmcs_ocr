@@ -485,3 +485,7 @@ venv310/
 ocr_log/
 *.csv
 fmcs_ocr_config.json
+
+build/
+dist/
+*.spec
