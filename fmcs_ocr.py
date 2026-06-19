@@ -8,7 +8,7 @@ FMCS OCR - 儀表影像辨識系統
 import cv2
 import numpy as np
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
+from tkinter import ttk, messagebox, filedialog, simpledialog
 import threading
 import time
 import csv
@@ -99,10 +99,10 @@ class CameraSource:
 
 class ROISelector:
     def __init__(self):
-        self.rois = []  # list of (x, y, w, h, gauge_type)
+        self.rois = []  # list of (x, y, w, h, gauge_type, name)
 
-    def add(self, x, y, w, h, gauge_type):
-        self.rois.append((x, y, w, h, gauge_type))
+    def add(self, x, y, w, h, gauge_type, name=''):
+        self.rois.append((x, y, w, h, gauge_type, name))
 
     def remove(self, index):
         if 0 <= index < len(self.rois):
@@ -112,10 +112,11 @@ class ROISelector:
         self.rois = []
 
     def draw(self, frame):
-        for i, (x, y, w, h, gtype) in enumerate(self.rois):
+        for i, (x, y, w, h, gtype, name) in enumerate(self.rois):
             color = (0, 200, 0) if gtype == 'pointer' else (0, 100, 255)
             cv2.rectangle(frame, (x, y), (x + w, y + h), color, 2)
-            label = f"ROI{i + 1}:{'指針' if gtype == 'pointer' else '碼表'}"
+            display_name = name if name else f"ROI{i + 1}"
+            label = f"{display_name}:{'指針' if gtype == 'pointer' else '碼表'}"
             _put_text_unicode(frame, label, (x, max(y - 18, 0)), color_bgr=color)
         return frame
 
@@ -274,7 +275,7 @@ class Scheduler:
 # ---------------------------------------------------------------------------
 
 class CSVExporter:
-    _FIELDS = ['timestamp', 'roi', 'gauge_type', 'value', 'angle']
+    _FIELDS = ['timestamp', 'roi', 'name', 'gauge_type', 'value', 'angle']
 
     def __init__(self, filepath=None):
         self.filepath = filepath or self._default_path()
@@ -282,17 +283,20 @@ class CSVExporter:
 
     @staticmethod
     def _default_path():
-        return f"fmcs_ocr_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+        log_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ocr_log')
+        os.makedirs(log_dir, exist_ok=True)
+        return os.path.join(log_dir, f"fmcs_ocr_{datetime.now().strftime('%Y%m%d')}.csv")
 
     def _ensure_header(self):
         if not os.path.exists(self.filepath):
             with open(self.filepath, 'w', newline='', encoding='utf-8-sig') as f:
                 csv.DictWriter(f, self._FIELDS).writeheader()
 
-    def write_row(self, roi_idx, gauge_type, value, angle=None):
+    def write_row(self, roi_idx, name, gauge_type, value, angle=None):
         row = {
             'timestamp': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
             'roi': roi_idx,
+            'name': name,
             'gauge_type': gauge_type,
             'value': value if value is not None else '',
             'angle': angle if angle is not None else '',
@@ -521,8 +525,11 @@ class FMCSApp:
         btn_row.pack(fill=tk.X, padx=6, pady=2)
         self._roi_btn = ttk.Button(btn_row, text="框選區域", command=self._toggle_roi_select)
         self._roi_btn.pack(side=tk.LEFT)
-        ttk.Button(btn_row, text="刪除選取", command=self._delete_roi).pack(side=tk.LEFT, padx=4)
-        ttk.Button(btn_row, text="清除全部", command=self._clear_rois).pack(side=tk.LEFT)
+        ttk.Button(btn_row, text="重新命名", command=self._rename_roi).pack(side=tk.LEFT, padx=4)
+        btn_row2 = ttk.Frame(lf_roi)
+        btn_row2.pack(fill=tk.X, padx=6, pady=2)
+        ttk.Button(btn_row2, text="刪除選取", command=self._delete_roi).pack(side=tk.LEFT)
+        ttk.Button(btn_row2, text="清除全部", command=self._clear_rois).pack(side=tk.LEFT, padx=4)
         ttk.Button(lf_roi, text="指針表校準…", command=self._calibrate).pack(padx=6, pady=2, anchor=tk.W)
         self._roi_lb = tk.Listbox(lf_roi, height=5, selectmode=tk.SINGLE)
         self._roi_lb.pack(fill=tk.X, padx=6, pady=(0, 4))
@@ -651,7 +658,7 @@ class FMCSApp:
         else:
             # Hit-test existing ROIs to start drag-move
             fx, fy = self._c2f(event.x, event.y)
-            for i, (x, y, w, h, _) in enumerate(self._rois.rois):
+            for i, (x, y, w, h, *_) in enumerate(self._rois.rois):
                 if x <= fx <= x + w and y <= fy <= y + h:
                     self._drag_roi_idx = i
                     self._drag_start = (event.x, event.y)
@@ -671,8 +678,8 @@ class FMCSApp:
             fdx = int((event.x - self._drag_start[0]) / self._scale)
             fdy = int((event.y - self._drag_start[1]) / self._scale)
             ox, oy = self._drag_origin
-            _, _, w, h, gtype = self._rois.rois[self._drag_roi_idx]
-            self._rois.rois[self._drag_roi_idx] = (max(0, ox + fdx), max(0, oy + fdy), w, h, gtype)
+            _, _, w, h, gtype, name = self._rois.rois[self._drag_roi_idx]
+            self._rois.rois[self._drag_roi_idx] = (max(0, ox + fdx), max(0, oy + fdy), w, h, gtype, name)
 
     def _rb_release(self, event):
         if self._drag_roi_idx is not None:
@@ -681,6 +688,7 @@ class FMCSApp:
             self._drag_origin = None
             self._canvas.config(cursor='')
             self._refresh_roi_list()
+            self._save_config()
             return
         if not (self._selecting_roi and self._rb_start):
             return
@@ -696,8 +704,10 @@ class FMCSApp:
         fx1, fy1 = self._c2f(max(x0, x1), max(y0, y1))
         fw, fh = fx1 - fx0, fy1 - fy0
         if fw > 10 and fh > 10:
-            self._rois.add(fx0, fy0, fw, fh, self._roi_type.get())
+            auto_name = f"ROI{len(self._rois.rois) + 1}"
+            self._rois.add(fx0, fy0, fw, fh, self._roi_type.get(), auto_name)
             self._refresh_roi_list()
+            self._save_config()
 
         self._toggle_roi_select()
 
@@ -706,21 +716,39 @@ class FMCSApp:
         fy = int((cy - self._off_y) / self._scale)
         return fx, fy
 
+    def _rename_roi(self):
+        sel = self._roi_lb.curselection()
+        if not sel:
+            messagebox.showinfo("提示", "請先在清單中選取要重新命名的區域")
+            return
+        idx = sel[0]
+        x, y, w, h, gtype, current_name = self._rois.rois[idx]
+        new_name = simpledialog.askstring("重新命名", "請輸入新名稱:",
+                                          initialvalue=current_name, parent=self.root)
+        if new_name is None:
+            return
+        self._rois.rois[idx] = (x, y, w, h, gtype, new_name.strip() or current_name)
+        self._refresh_roi_list()
+        self._save_config()
+
     def _delete_roi(self):
         sel = self._roi_lb.curselection()
         if sel:
             self._rois.remove(sel[0])
             self._refresh_roi_list()
+            self._save_config()
 
     def _clear_rois(self):
         self._rois.clear()
         self._roi_lb.delete(0, tk.END)
+        self._save_config()
 
     def _refresh_roi_list(self):
         self._roi_lb.delete(0, tk.END)
-        for i, (x, y, w, h, gtype) in enumerate(self._rois.rois):
+        for i, (x, y, w, h, gtype, name) in enumerate(self._rois.rois):
             label = '指針' if gtype == 'pointer' else '碼表'
-            self._roi_lb.insert(tk.END, f"ROI{i + 1}: {label}  ({x},{y})  {w}×{h}")
+            display = name if name else f"ROI{i + 1}"
+            self._roi_lb.insert(tk.END, f"{display}: {label}  ({x},{y})  {w}×{h}")
 
     def _calibrate(self):
         CalibrationDialog(self.root, self._ptr_reader)
@@ -733,17 +761,17 @@ class FMCSApp:
         if self._current_frame is None:
             return {}
         results = {}
-        for i, (x, y, w, h, gtype) in enumerate(self._rois.rois):
+        for i, (x, y, w, h, gtype, name) in enumerate(self._rois.rois):
             x, y = max(0, x), max(0, y)
             crop = self._current_frame[y:y + h, x:x + w]
             if crop.size == 0:
                 continue
             if gtype == 'pointer':
                 value, angle = self._ptr_reader.read(crop)
-                results[i] = {'type': 'pointer', 'value': value, 'angle': angle}
+                results[i] = {'type': 'pointer', 'value': value, 'angle': angle, 'name': name}
             else:
                 value = self._dig_reader.read(crop)
-                results[i] = {'type': 'digital', 'value': value, 'angle': None}
+                results[i] = {'type': 'digital', 'value': value, 'angle': None, 'name': name}
         return results
 
     def _show_results(self, results):
@@ -754,14 +782,15 @@ class FMCSApp:
         if not results:
             self._result_txt.insert(tk.END, "（無 ROI 區域）\n")
         for i, data in results.items():
+            tag = data['name'] if data['name'] else f"ROI{i + 1}"
             if data['type'] == 'pointer':
                 v = data['value']
                 a = data['angle']
-                line = (f"ROI{i + 1} [指針]: {v if v is not None else '—'}"
+                line = (f"{tag} [指針]: {v if v is not None else '—'}"
                         + (f"  (角度 {a}°)" if a is not None else "") + "\n")
             else:
                 v = data['value']
-                line = f"ROI{i + 1} [碼表]: {v if v else '—'}\n"
+                line = f"{tag} [碼表]: {v if v else '—'}\n"
             self._result_txt.insert(tk.END, line)
         self._result_txt.config(state=tk.DISABLED)
 
@@ -769,13 +798,13 @@ class FMCSApp:
         results = self._read_rois()
         self._show_results(results)
         for i, data in results.items():
-            self._exporter.write_row(i + 1, data['type'], data['value'], data.get('angle'))
+            self._exporter.write_row(i + 1, data['name'], data['type'], data['value'], data.get('angle'))
 
     def _on_scheduled(self):
         results = self._read_rois()
         self.root.after(0, self._show_results, results)
         for i, data in results.items():
-            self._exporter.write_row(i + 1, data['type'], data['value'], data.get('angle'))
+            self._exporter.write_row(i + 1, data['name'], data['type'], data['value'], data.get('angle'))
 
     # ------------------------------------------------------------------
     # Scheduler
@@ -826,13 +855,22 @@ class FMCSApp:
             if csv_path := cfg.get('csv_path'):
                 self._exporter.set_path(csv_path)
                 self._csv_lbl.config(text=csv_path)
+            for r in cfg.get('rois', []):
+                self._rois.add(r['x'], r['y'], r['w'], r['h'], r['gauge_type'], r.get('name', ''))
+            if self._rois.rois:
+                self._refresh_roi_list()
         except Exception:
             pass
 
     def _save_config(self):
         try:
+            rois_data = [
+                {'x': x, 'y': y, 'w': w, 'h': h, 'gauge_type': gt, 'name': name}
+                for x, y, w, h, gt, name in self._rois.rois
+            ]
             with open(self._CONFIG_FILE, 'w', encoding='utf-8') as f:
-                json.dump({'csv_path': self._exporter.filepath}, f, ensure_ascii=False)
+                json.dump({'csv_path': self._exporter.filepath, 'rois': rois_data},
+                          f, ensure_ascii=False)
         except Exception:
             pass
 

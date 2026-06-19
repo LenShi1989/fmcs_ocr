@@ -1,1 +1,1 @@
-{"csv_path": "C:/Users/Len/Documents/GitHub/7.fmcs_ocr/fmcs_ocr/ocr_log/fmcs_ocr_20260619.csv"}
+{"csv_path": "C:\\Users\\Len\\Documents\\GitHub\\7.fmcs_ocr\\fmcs_ocr\\ocr_log\\fmcs_ocr_20260619.csv", "rois": [{"x": 81, "y": 78, "w": 101, "h": 60, "gauge_type": "pointer", "name": "ROI1"}, {"x": 295, "y": 63, "w": 168, "h": 118, "gauge_type": "pointer", "name": "663333"}, {"x": 85, "y": 268, "w": 190, "h": 147, "gauge_type": "digital", "name": "55666"}]}
