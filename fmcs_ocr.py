@@ -17,8 +17,31 @@ import re
 import json
 import queue
 from datetime import datetime
-from PIL import Image, ImageTk
+from PIL import Image, ImageTk, ImageDraw, ImageFont
 import pytesseract
+
+
+# ---------------------------------------------------------------------------
+# Unicode text overlay helper (cv2.putText 不支援中文，改用 PIL)
+# ---------------------------------------------------------------------------
+
+def _put_text_unicode(img_bgr, text, org, font_size=14, color_bgr=(0, 255, 0)):
+    """Draw Unicode/CJK text onto a BGR numpy array in-place via PIL."""
+    img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
+    pil_img = Image.fromarray(img_rgb)
+    draw = ImageDraw.Draw(pil_img)
+    color_rgb = (color_bgr[2], color_bgr[1], color_bgr[0])
+    font = None
+    for candidate in ('msyh.ttc', 'msjh.ttc', 'simhei.ttf', 'simsun.ttc'):
+        try:
+            font = ImageFont.truetype(candidate, font_size)
+            break
+        except OSError:
+            continue
+    if font is None:
+        font = ImageFont.load_default()
+    draw.text(org, text, font=font, fill=color_rgb)
+    img_bgr[:] = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
 
 
 # ---------------------------------------------------------------------------
@@ -93,8 +116,7 @@ class ROISelector:
             color = (0, 200, 0) if gtype == 'pointer' else (0, 100, 255)
             cv2.rectangle(frame, (x, y), (x + w, y + h), color, 2)
             label = f"ROI{i + 1}:{'指針' if gtype == 'pointer' else '碼表'}"
-            cv2.putText(frame, label, (x, max(y - 6, 12)),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1, cv2.LINE_AA)
+            _put_text_unicode(frame, label, (x, max(y - 18, 0)), color_bgr=color)
         return frame
 
 
