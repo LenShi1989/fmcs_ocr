@@ -40,8 +40,76 @@ pyinstaller --noconfirm --onedir --windowed ^
 | `--onedir`    | 輸出為資料夾（比 `--onefile` 啟動快） |
 | `--windowed`  | 不顯示黑色 cmd 視窗                   |
 | `--noconfirm` | 覆蓋舊版輸出不詢問                    |
+| `--icon`      | 指定 exe 與工作列圖示（需 `.ico`）    |
 
 打包完成後輸出在 `dist\fmcs_ocr\` 資料夾。
+
+---
+
+## 加入 Icon 圖示
+
+### 步驟一：準備 `.ico` 檔
+
+Windows 的 exe 圖示必須是 `.ico` 格式。若手邊只有 PNG，使用 Pillow 轉換：
+
+```python
+from PIL import Image
+img = Image.open("icon.png")
+img.save("icon.ico", format="ICO", sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])
+```
+
+或使用線上工具（如 convertio.co）將 PNG 轉為多尺寸 ICO。
+
+> 建議圖片尺寸至少 **256×256** 以確保在高 DPI 螢幕上清晰。
+
+### 步驟二：加入 `--icon` 參數打包
+
+將 `icon.ico` 放在專案根目錄（與 `fmcs_ocr.py` 同層），打包時加上 `--icon`：
+
+**PowerShell（建議）**：
+
+```powershell
+pyinstaller --noconfirm --onedir --windowed `
+  --icon "icon.ico" `
+  --add-binary "venv310\Lib\site-packages\cv2\cv2*.pyd;cv2" `
+  --hidden-import cv2 `
+  --hidden-import pytesseract `
+  --hidden-import PIL `
+  --hidden-import PyQt5 `
+  --name fmcs_ocr `
+  fmcs_ocr.py
+```
+
+**cmd.exe**：
+
+```bat
+pyinstaller --noconfirm --onedir --windowed ^
+  --icon "icon.ico" ^
+  --add-binary "venv310\Lib\site-packages\cv2\cv2*.pyd;cv2" ^
+  --hidden-import cv2 ^
+  --hidden-import pytesseract ^
+  --hidden-import PIL ^
+  --hidden-import PyQt5 ^
+  --name fmcs_ocr ^
+  fmcs_ocr.py
+```
+
+### 圖示套用範圍
+
+| 套用位置           | 說明                                      |
+| ------------------ | ----------------------------------------- |
+| `fmcs_ocr.exe`     | 檔案總管顯示的 exe 圖示                   |
+| 工作列             | 執行中程式顯示的圖示                      |
+| Alt+Tab 切換視窗   | 視窗縮圖旁的圖示                          |
+| PyQt5 視窗標題列   | 需在程式碼另行設定（見下方）              |
+
+> **注意**：`--icon` 只設定 exe 本身的圖示，PyQt5 視窗左上角的標題列圖示需在程式碼內設定：
+
+```python
+from PyQt5.QtGui import QIcon
+app = QApplication(sys.argv)
+app.setWindowIcon(QIcon("icon.ico"))   # 或使用資源路徑
+```
 
 ## Tesseract-OCR 引用說明（打包 exe 的關鍵）
 
