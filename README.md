@@ -17,6 +17,7 @@ AOI引用opencv相關技術
 影像輸入來源
 
 - USB Webcam
+  - 關閉串流時關閉攝影機
 - ipcam
   - 支援http影像串流
     - 使用者可輸入帳號、密碼

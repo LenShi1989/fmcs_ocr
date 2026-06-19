@@ -593,6 +593,10 @@ class FMCSApp:
         else:
             self._streaming = False
             self._stream_btn.config(text="開始串流")
+            self._camera.release()
+            self._cam_lbl.config(text="未連線", foreground='#cc0000')
+            self._current_frame = None
+            self._canvas.delete('all')
 
     def _capture_loop(self):
         while self._streaming:
