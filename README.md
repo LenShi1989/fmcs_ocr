@@ -17,6 +17,7 @@ gui使用pyqt5
 
 影像輸入來源
 
+- 影像開啟進度條
 - USB Webcam
   - 關閉串流時關閉攝影機
 - ipcam

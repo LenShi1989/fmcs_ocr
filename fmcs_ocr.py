@@ -23,6 +23,7 @@ from PyQt5.QtWidgets import (
     QPushButton, QRadioButton, QButtonGroup, QListWidget, QTextEdit,
     QLineEdit, QGroupBox, QDialog, QFormLayout, QDialogButtonBox,
     QMessageBox, QFileDialog, QInputDialog, QAction, QSizePolicy,
+    QProgressBar,
 )
 from PyQt5.QtCore import Qt, QTimer, QRect, pyqtSignal
 from PyQt5.QtGui import QPixmap, QImage, QPainter, QPen, QColor, QFont, QIcon
@@ -542,6 +543,62 @@ class CameraDialog(QDialog):
         self.accept()
 
 
+class ConnectingDialog(QDialog):
+    """非同步連線對話框：在背景執行緒連線相機，主執行緒保持回應。"""
+
+    _done = pyqtSignal(bool)
+
+    def __init__(self, parent, camera, cfg):
+        super().__init__(parent)
+        self.setWindowTitle("連線中…")
+        self.setFixedSize(320, 130)
+        self.setWindowFlags(self.windowFlags() & ~Qt.WindowCloseButtonHint)
+
+        self._camera = camera
+        self._cfg = cfg
+        self._cancelled = False
+        self.success = False
+
+        layout = QVBoxLayout(self)
+        self._label = QLabel("正在連線影像來源，請稍候…")
+        self._label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self._label)
+
+        self._bar = QProgressBar()
+        self._bar.setRange(0, 0)  # 不定進度（動畫）
+        layout.addWidget(self._bar)
+
+        cancel_btn = QPushButton("取消")
+        cancel_btn.clicked.connect(self._cancel)
+        layout.addWidget(cancel_btn)
+
+        self._done.connect(self._on_done)
+        threading.Thread(target=self._connect, daemon=True).start()
+
+    def _connect(self):
+        cfg = self._cfg
+        ok = False
+        if not self._cancelled:
+            if cfg['type'] == 'usb':
+                ok = self._camera.open_usb(int(cfg['usb_index']))
+            elif cfg['type'] == 'http':
+                ok = self._camera.open_http(
+                    cfg['url'], cfg['username'], cfg['password'])
+            elif cfg['type'] == 'rtsp':
+                ok = self._camera.open_rtsp(
+                    cfg['url'], cfg['username'], cfg['password'])
+        if not self._cancelled:
+            self._done.emit(ok)
+
+    def _on_done(self, ok):
+        self.success = ok
+        self.accept()
+
+    def _cancel(self):
+        self._cancelled = True
+        self.reject()
+
+
 class CalibrationDialog(QDialog):
     def __init__(self, parent, reader):
         super().__init__(parent)
@@ -763,15 +820,9 @@ class FMCSApp(QMainWindow):
         if dlg.exec_() != QDialog.Accepted:
             return
         cfg = dlg.result_data
-        ok = False
-        if cfg['type'] == 'usb':
-            ok = self._camera.open_usb(int(cfg['usb_index']))
-        elif cfg['type'] == 'http':
-            ok = self._camera.open_http(
-                cfg['url'], cfg['username'], cfg['password'])
-        elif cfg['type'] == 'rtsp':
-            ok = self._camera.open_rtsp(
-                cfg['url'], cfg['username'], cfg['password'])
+        prog = ConnectingDialog(self, self._camera, cfg)
+        accepted = prog.exec_() == QDialog.Accepted
+        ok = accepted and prog.success
 
         if ok:
             self._cam_lbl.setText(f"已連線: {cfg['type'].upper()}")
@@ -779,7 +830,8 @@ class FMCSApp(QMainWindow):
         else:
             self._cam_lbl.setText("連線失敗")
             self._cam_lbl.setStyleSheet("color: #cc0000;")
-            QMessageBox.critical(self, "錯誤", "無法連線至影像來源，請確認設定是否正確。")
+            if accepted:
+                QMessageBox.critical(self, "錯誤", "無法連線至影像來源，請確認設定是否正確。")
 
     def _toggle_stream(self):
         if not self._streaming:
