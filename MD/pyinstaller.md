@@ -62,15 +62,23 @@ img.save("icon.ico", format="ICO", sizes=[(256,256),(128,128),(64,64),(48,48),(3
 
 > 建議圖片尺寸至少 **256×256** 以確保在高 DPI 螢幕上清晰。
 
-### 步驟二：加入 `--icon` 參數打包
+### 步驟二：打包時同時嵌入並包入 icon.ico
 
-將 `icon.ico` 放在專案根目錄（與 `fmcs_ocr.py` 同層），打包時加上 `--icon`：
+將 `icon.ico` 放在專案根目錄（與 `fmcs_ocr.py` 同層），打包時需同時加上兩個參數：
+
+| 參數                      | 作用                                                |
+| ------------------------- | --------------------------------------------------- |
+| `--icon "icon.ico"`       | 嵌入 exe PE 表頭 → 檔案總管、工作列顯示的圖示       |
+| `--add-data "icon.ico;."` | 把 icon.ico 複製進 dist 資料夾 → 程式碼執行時可讀取 |
+
+兩者都必須加，缺一不可：`--icon` 只修改 exe 外觀，不讓程式碼在執行時讀到檔案；`--add-data` 才是真正把檔案打包進去。
 
 **PowerShell（建議）**：
 
 ```powershell
-pyinstaller --noconfirm --onedir --windowed `
+pyinstaller --noconfirm --onefile --windowed `
   --icon "icon.ico" `
+  --add-data "icon.ico;." `
   --add-binary "venv310\Lib\site-packages\cv2\cv2*.pyd;cv2" `
   --hidden-import cv2 `
   --hidden-import pytesseract `
@@ -83,8 +91,9 @@ pyinstaller --noconfirm --onedir --windowed `
 **cmd.exe**：
 
 ```bat
-pyinstaller --noconfirm --onedir --windowed ^
+pyinstaller --noconfirm --onefile --windowed ^
   --icon "icon.ico" ^
+  --add-data "icon.ico;." ^
   --add-binary "venv310\Lib\site-packages\cv2\cv2*.pyd;cv2" ^
   --hidden-import cv2 ^
   --hidden-import pytesseract ^
@@ -94,22 +103,23 @@ pyinstaller --noconfirm --onedir --windowed ^
   fmcs_ocr.py
 ```
 
+打包後 `dist\fmcs_ocr\` 結構：
+
+```
+dist\fmcs_ocr\
+├── fmcs_ocr.exe   ← PE 表頭內已嵌入 icon
+├── icon.ico       ← --add-data 複製進來，供 QIcon 執行時讀取
+└── ...
+```
+
 ### 圖示套用範圍
 
-| 套用位置           | 說明                                      |
-| ------------------ | ----------------------------------------- |
-| `fmcs_ocr.exe`     | 檔案總管顯示的 exe 圖示                   |
-| 工作列             | 執行中程式顯示的圖示                      |
-| Alt+Tab 切換視窗   | 視窗縮圖旁的圖示                          |
-| PyQt5 視窗標題列   | 需在程式碼另行設定（見下方）              |
-
-> **注意**：`--icon` 只設定 exe 本身的圖示，PyQt5 視窗左上角的標題列圖示需在程式碼內設定：
-
-```python
-from PyQt5.QtGui import QIcon
-app = QApplication(sys.argv)
-app.setWindowIcon(QIcon("icon.ico"))   # 或使用資源路徑
-```
+| 套用位置         | 由哪個參數控制        |
+| ---------------- | --------------------- |
+| 檔案總管 exe圖示 | `--icon`              |
+| 工作列           | `--icon`              |
+| Alt+Tab 切換視窗 | `--icon`              |
+| PyQt5 視窗標題列 | `--add-data` + 程式碼 |
 
 ## Tesseract-OCR 引用說明（打包 exe 的關鍵）
 

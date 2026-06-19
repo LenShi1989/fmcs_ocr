@@ -26,8 +26,6 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtCore import Qt, QTimer, QRect, pyqtSignal
 from PyQt5.QtGui import QPixmap, QImage, QPainter, QPen, QColor, QFont, QIcon
-app = QApplication(sys.argv)
-app.setWindowIcon(QIcon("icon.ico"))
 
 
 # ---------------------------------------------------------------------------
@@ -1043,6 +1041,13 @@ class FMCSApp(QMainWindow):
 def main():
     app = QApplication(sys.argv)
     app.setFont(QFont("Microsoft YaHei", 9))
+    _icon_path = os.path.join(
+        os.path.dirname(sys.executable) if getattr(sys, 'frozen', False)
+        else os.path.dirname(os.path.abspath(__file__)),
+        "icon.ico"
+    )
+    if os.path.isfile(_icon_path):
+        app.setWindowIcon(QIcon(_icon_path))
     win = FMCSApp()
     win.show()
     sys.exit(app.exec_())
