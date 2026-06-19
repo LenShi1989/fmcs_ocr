@@ -7,8 +7,7 @@ FMCS OCR - 儀表影像辨識系統
 
 import cv2
 import numpy as np
-import tkinter as tk
-from tkinter import ttk, messagebox, filedialog, simpledialog
+import sys
 import threading
 import time
 import csv
@@ -17,7 +16,15 @@ import re
 import json
 import queue
 from datetime import datetime
-from PIL import Image, ImageTk, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont
+from PyQt5.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QLabel, QVBoxLayout, QHBoxLayout,
+    QPushButton, QRadioButton, QButtonGroup, QListWidget, QTextEdit,
+    QLineEdit, QGroupBox, QDialog, QFormLayout, QDialogButtonBox,
+    QMessageBox, QFileDialog, QInputDialog, QAction, QSizePolicy,
+)
+from PyQt5.QtCore import Qt, QTimer, QRect, pyqtSignal
+from PyQt5.QtGui import QPixmap, QImage, QPainter, QPen, QColor, QFont
 import pytesseract
 
 
@@ -129,7 +136,7 @@ class PointerGaugeReader:
     def __init__(self):
         self.min_value = 0.0
         self.max_value = 100.0
-        self.min_angle = -135.0   # degrees from 12 o'clock, clockwise positive
+        self.min_angle = -135.0
         self.max_angle = 135.0
 
     def calibrate(self, min_val, max_val, min_angle, max_angle):
@@ -169,7 +176,6 @@ class PointerGaugeReader:
             if lines is None:
                 return None, None
 
-            # Pick the line whose midpoint is nearest the circle centre
             best, best_dist = None, float('inf')
             for line in lines:
                 x1, y1, x2, y2 = line[0]
@@ -183,13 +189,11 @@ class PointerGaugeReader:
                 return None, None
 
             x1, y1, x2, y2 = best
-            # Tip is the endpoint farther from centre
             if np.hypot(x1 - cx, y1 - cy) > np.hypot(x2 - cx, y2 - cy):
                 tip_x, tip_y = x1, y1
             else:
                 tip_x, tip_y = x2, y2
 
-            # Angle from 12 o'clock, clockwise = positive
             dx, dy = tip_x - cx, -(tip_y - cy)
             angle = np.degrees(np.arctan2(dx, dy))
 
@@ -220,7 +224,6 @@ class DigitalGaugeReader:
             enhanced = clahe.apply(gray)
             _, binary = cv2.threshold(enhanced, 0, 255,
                                       cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-            # Scale up small ROIs to improve OCR accuracy
             bh, bw = binary.shape
             if bw < 100 or bh < 40:
                 scale = max(100 / bw, 40 / bh)
@@ -310,267 +313,423 @@ class CSVExporter:
 
 
 # ---------------------------------------------------------------------------
+# Video canvas widget
+# ---------------------------------------------------------------------------
+
+class VideoCanvas(QLabel):
+    roi_drawn = pyqtSignal(int, int, int, int)
+    roi_moved = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAlignment(Qt.AlignCenter)
+        self.setMinimumSize(400, 300)
+        self.setStyleSheet("background-color: #1a1a1a;")
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+        self._rois = None
+        self._selecting = False
+        self._rb_start = None
+        self._rb_rect = None
+
+        self._drag_idx = None
+        self._drag_start = None
+        self._drag_origin = None
+
+        self._scale = 1.0
+        self._off_x = 0
+        self._off_y = 0
+
+    def set_rois(self, rois):
+        self._rois = rois
+
+    def start_selection(self):
+        self._selecting = True
+        self.setCursor(Qt.CrossCursor)
+
+    def stop_selection(self):
+        self._selecting = False
+        self._rb_start = None
+        self._rb_rect = None
+        self.setCursor(Qt.ArrowCursor)
+        self.update()
+
+    def update_transform(self, scale, off_x, off_y):
+        self._scale = scale
+        self._off_x = off_x
+        self._off_y = off_y
+
+    def _c2f(self, cx, cy):
+        if self._scale == 0:
+            return 0, 0
+        return int((cx - self._off_x) / self._scale), int((cy - self._off_y) / self._scale)
+
+    def mousePressEvent(self, event):
+        if event.button() != Qt.LeftButton:
+            return
+        if self._selecting:
+            self._rb_start = event.pos()
+            self._rb_rect = QRect(self._rb_start, self._rb_start)
+        elif self._rois is not None:
+            fx, fy = self._c2f(event.x(), event.y())
+            for i, (x, y, w, h, *_) in enumerate(self._rois.rois):
+                if x <= fx <= x + w and y <= fy <= y + h:
+                    self._drag_idx = i
+                    self._drag_start = event.pos()
+                    self._drag_origin = (x, y)
+                    self.setCursor(Qt.SizeAllCursor)
+                    break
+
+    def mouseMoveEvent(self, event):
+        if self._selecting and self._rb_start is not None:
+            self._rb_rect = QRect(self._rb_start, event.pos()).normalized()
+            self.update()
+        elif self._drag_idx is not None and self._scale > 0:
+            fdx = int((event.x() - self._drag_start.x()) / self._scale)
+            fdy = int((event.y() - self._drag_start.y()) / self._scale)
+            ox, oy = self._drag_origin
+            _, _, w, h, gtype, name = self._rois.rois[self._drag_idx]
+            self._rois.rois[self._drag_idx] = (max(0, ox + fdx), max(0, oy + fdy), w, h, gtype, name)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() != Qt.LeftButton:
+            return
+        if self._drag_idx is not None:
+            self._drag_idx = None
+            self._drag_start = None
+            self._drag_origin = None
+            self.setCursor(Qt.ArrowCursor)
+            self.roi_moved.emit()
+            return
+        if self._selecting and self._rb_start is not None:
+            p = event.pos()
+            x0, y0 = self._rb_start.x(), self._rb_start.y()
+            x1, y1 = p.x(), p.y()
+            fx0, fy0 = self._c2f(min(x0, x1), min(y0, y1))
+            fx1, fy1 = self._c2f(max(x0, x1), max(y0, y1))
+            fw, fh = fx1 - fx0, fy1 - fy0
+            self._rb_start = None
+            self._rb_rect = None
+            self.update()
+            self.stop_selection()
+            if fw > 10 and fh > 10:
+                self.roi_drawn.emit(fx0, fy0, fw, fh)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self._selecting and self._rb_rect:
+            painter = QPainter(self)
+            pen = QPen(QColor(255, 255, 0), 2, Qt.DashLine)
+            painter.setPen(pen)
+            painter.drawRect(self._rb_rect)
+            painter.end()
+
+
+# ---------------------------------------------------------------------------
 # Dialogs
 # ---------------------------------------------------------------------------
 
-class CameraDialog:
-    def __init__(self, parent):
-        self.result = None
-        dlg = tk.Toplevel(parent)
-        dlg.title("選擇影像來源")
-        dlg.resizable(False, False)
-        dlg.grab_set()
-        self._dlg = dlg
+class CameraDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("選擇影像來源")
+        self.setFixedSize(380, 240)
+        self.result_data = None
 
-        pad = ttk.Frame(dlg, padding=12)
-        pad.pack(fill=tk.BOTH, expand=True)
+        layout = QVBoxLayout(self)
 
-        self._src = tk.StringVar(value='usb')
-        for text, val in [('USB Webcam', 'usb'),
-                           ('IP Cam — HTTP 串流', 'http'),
-                           ('IP Cam — RTSP 串流', 'rtsp')]:
-            ttk.Radiobutton(pad, text=text, variable=self._src, value=val,
-                            command=self._refresh).pack(anchor=tk.W)
+        self._src_group = QButtonGroup(self)
+        self._usb_radio = QRadioButton("USB Webcam")
+        self._http_radio = QRadioButton("IP Cam — HTTP 串流")
+        self._rtsp_radio = QRadioButton("IP Cam — RTSP 串流")
+        self._usb_radio.setChecked(True)
+        self._src_group.addButton(self._usb_radio, 0)
+        self._src_group.addButton(self._http_radio, 1)
+        self._src_group.addButton(self._rtsp_radio, 2)
+        layout.addWidget(self._usb_radio)
+        layout.addWidget(self._http_radio)
+        layout.addWidget(self._rtsp_radio)
 
-        self._fields = ttk.Frame(pad)
-        self._fields.pack(fill=tk.X, pady=8)
+        # USB fields
+        self._usb_widget = QWidget()
+        usb_row = QHBoxLayout(self._usb_widget)
+        usb_row.setContentsMargins(0, 0, 0, 0)
+        usb_row.addWidget(QLabel("設備索引:"))
+        self._usb_idx = QLineEdit("0")
+        self._usb_idx.setFixedWidth(50)
+        usb_row.addWidget(self._usb_idx)
+        usb_row.addStretch()
+        layout.addWidget(self._usb_widget)
 
-        # USB widgets
-        self._usb_frame = ttk.Frame(self._fields)
-        ttk.Label(self._usb_frame, text="設備索引:").pack(side=tk.LEFT)
-        self._usb_idx = tk.StringVar(value='0')
-        ttk.Entry(self._usb_frame, textvariable=self._usb_idx, width=4).pack(side=tk.LEFT)
+        # IP cam fields
+        self._ip_widget = QWidget()
+        ip_form = QFormLayout(self._ip_widget)
+        ip_form.setContentsMargins(0, 0, 0, 0)
+        self._url_edit = QLineEdit("http://192.168.1.100/video")
+        self._user_edit = QLineEdit()
+        self._pw_edit = QLineEdit()
+        self._pw_edit.setEchoMode(QLineEdit.Password)
+        ip_form.addRow("URL:", self._url_edit)
+        ip_form.addRow("帳號:", self._user_edit)
+        ip_form.addRow("密碼:", self._pw_edit)
+        self._ip_widget.setVisible(False)
+        layout.addWidget(self._ip_widget)
 
-        # IP cam widgets
-        self._ip_frame = ttk.Frame(self._fields)
-        ttk.Label(self._ip_frame, text="URL:").pack(anchor=tk.W)
-        self._url = tk.StringVar(value='http://192.168.1.100/video')
-        ttk.Entry(self._ip_frame, textvariable=self._url, width=40).pack(fill=tk.X)
-        cred = ttk.Frame(self._ip_frame)
-        cred.pack(fill=tk.X, pady=4)
-        ttk.Label(cred, text="帳號:").grid(row=0, column=0, sticky=tk.W)
-        self._user = tk.StringVar()
-        ttk.Entry(cred, textvariable=self._user, width=18).grid(row=0, column=1, padx=4)
-        ttk.Label(cred, text="密碼:").grid(row=1, column=0, sticky=tk.W)
-        self._pw = tk.StringVar()
-        ttk.Entry(cred, textvariable=self._pw, width=18, show='*').grid(row=1, column=1, padx=4)
+        self._src_group.buttonClicked.connect(self._refresh)
 
-        bf = ttk.Frame(pad)
-        bf.pack()
-        ttk.Button(bf, text="連線", command=self._ok).pack(side=tk.LEFT, padx=4)
-        ttk.Button(bf, text="取消", command=dlg.destroy).pack(side=tk.LEFT)
-
-        self._refresh()
-        parent.wait_window(dlg)
+        btn_box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        btn_box.button(QDialogButtonBox.Ok).setText("連線")
+        btn_box.button(QDialogButtonBox.Cancel).setText("取消")
+        btn_box.accepted.connect(self._ok)
+        btn_box.rejected.connect(self.reject)
+        layout.addWidget(btn_box)
 
     def _refresh(self):
-        for w in self._fields.winfo_children():
-            w.pack_forget()
-        src = self._src.get()
-        if src == 'usb':
-            self._usb_frame.pack(fill=tk.X)
-        else:
-            default = 'http://192.168.1.100/video' if src == 'http' else 'rtsp://192.168.1.100/stream'
-            self._url.set(default)
-            self._ip_frame.pack(fill=tk.X)
+        is_usb = self._usb_radio.isChecked()
+        self._usb_widget.setVisible(is_usb)
+        self._ip_widget.setVisible(not is_usb)
+        if self._http_radio.isChecked():
+            self._url_edit.setText("http://192.168.1.100/video")
+        elif self._rtsp_radio.isChecked():
+            self._url_edit.setText("rtsp://192.168.1.100/stream")
 
     def _ok(self):
-        self.result = {
-            'type': self._src.get(),
-            'usb_index': self._usb_idx.get(),
-            'url': self._url.get(),
-            'username': self._user.get() or None,
-            'password': self._pw.get() or None,
+        if self._usb_radio.isChecked():
+            src_type = 'usb'
+        elif self._http_radio.isChecked():
+            src_type = 'http'
+        else:
+            src_type = 'rtsp'
+        self.result_data = {
+            'type': src_type,
+            'usb_index': self._usb_idx.text(),
+            'url': self._url_edit.text(),
+            'username': self._user_edit.text() or None,
+            'password': self._pw_edit.text() or None,
         }
-        self._dlg.destroy()
+        self.accept()
 
 
-class CalibrationDialog:
-    def __init__(self, parent, reader: PointerGaugeReader):
-        dlg = tk.Toplevel(parent)
-        dlg.title("指針表校準")
-        dlg.resizable(False, False)
-        dlg.grab_set()
+class CalibrationDialog(QDialog):
+    def __init__(self, parent, reader):
+        super().__init__(parent)
+        self.setWindowTitle("指針表校準")
+        self.setFixedSize(300, 230)
+        self._reader = reader
 
-        pad = ttk.Frame(dlg, padding=12)
-        pad.pack(fill=tk.BOTH, expand=True)
+        layout = QFormLayout(self)
 
-        fields = [
-            ("最小值:", 'min_v', reader.min_value),
-            ("最大值:", 'max_v', reader.max_value),
-            ("最小角度 (°):", 'min_a', reader.min_angle),
-            ("最大角度 (°):", 'max_a', reader.max_angle),
-        ]
-        self._vars = {}
-        for label, key, default in fields:
-            row = ttk.Frame(pad)
-            row.pack(fill=tk.X, pady=2)
-            ttk.Label(row, text=label, width=14, anchor=tk.E).pack(side=tk.LEFT)
-            v = tk.StringVar(value=str(default))
-            self._vars[key] = v
-            ttk.Entry(row, textvariable=v, width=12).pack(side=tk.LEFT)
+        self._min_v = QLineEdit(str(reader.min_value))
+        self._max_v = QLineEdit(str(reader.max_value))
+        self._min_a = QLineEdit(str(reader.min_angle))
+        self._max_a = QLineEdit(str(reader.max_angle))
+        layout.addRow("最小值:", self._min_v)
+        layout.addRow("最大值:", self._max_v)
+        layout.addRow("最小角度 (°):", self._min_a)
+        layout.addRow("最大角度 (°):", self._max_a)
 
-        ttk.Label(pad,
-                  text="角度基準: 0°=12點鐘方向，順時針為正\n"
-                       "例: 最小刻度在 7點鐘 → -135°，最大在 5點鐘 → 135°",
-                  foreground='gray', wraplength=280).pack(pady=4)
+        hint = QLabel("角度基準: 0°=12點鐘方向，順時針為正\n"
+                       "例: 最小刻度在 7點鐘 → -135°，最大在 5點鐘 → 135°")
+        hint.setStyleSheet("color: gray;")
+        hint.setWordWrap(True)
+        layout.addRow(hint)
 
-        bf = ttk.Frame(pad)
-        bf.pack()
-        ttk.Button(bf, text="套用", command=lambda: self._apply(reader, dlg)).pack(side=tk.LEFT, padx=4)
-        ttk.Button(bf, text="關閉", command=dlg.destroy).pack(side=tk.LEFT)
+        btn_box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        btn_box.button(QDialogButtonBox.Ok).setText("套用")
+        btn_box.button(QDialogButtonBox.Cancel).setText("關閉")
+        btn_box.accepted.connect(self._apply)
+        btn_box.rejected.connect(self.reject)
+        layout.addRow(btn_box)
 
-    def _apply(self, reader, dlg):
+    def _apply(self):
         try:
-            reader.calibrate(
-                float(self._vars['min_v'].get()),
-                float(self._vars['max_v'].get()),
-                float(self._vars['min_a'].get()),
-                float(self._vars['max_a'].get()),
+            self._reader.calibrate(
+                float(self._min_v.text()),
+                float(self._max_v.text()),
+                float(self._min_a.text()),
+                float(self._max_a.text()),
             )
-            dlg.destroy()
+            self.accept()
         except ValueError:
-            messagebox.showerror("錯誤", "請輸入有效數字", parent=dlg)
+            QMessageBox.critical(self, "錯誤", "請輸入有效數字")
 
 
 # ---------------------------------------------------------------------------
 # Main application
 # ---------------------------------------------------------------------------
 
-class FMCSApp:
-    def __init__(self, root):
-        self.root = root
-        root.title("FMCS OCR — 儀表影像辨識系統")
-        root.geometry("1200x750")
+class FMCSApp(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("FMCS OCR — 儀表影像辨識系統")
+        self.resize(1200, 750)
 
         self._camera = CameraSource()
         self._rois = ROISelector()
         self._ptr_reader = PointerGaugeReader()
         self._dig_reader = DigitalGaugeReader()
         self._exporter = CSVExporter()
-        self._scheduler = Scheduler(self._on_scheduled)
+        self._scheduler = Scheduler(self._on_scheduled_trigger)
 
-        self._frame_q: queue.Queue = queue.Queue(maxsize=2)
+        self._frame_q = queue.Queue(maxsize=2)
         self._current_frame = None
         self._streaming = False
-        self._selecting_roi = False
-
-        # ROI rubber-band state (canvas coordinates)
-        self._rb_start = None
-        self._rb_id = None
-        # ROI drag-move state
-        self._drag_roi_idx = None
-        self._drag_start = None
-        self._drag_origin = None
-        # Display transform
-        self._scale = 1.0
-        self._off_x = 0
-        self._off_y = 0
+        self._pending_capture = False
 
         self._build_ui()
         self._load_config()
-        self._tick()
+
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start(33)
 
     # ------------------------------------------------------------------
     # UI construction
     # ------------------------------------------------------------------
 
     def _build_ui(self):
-        menu = tk.Menu(self.root)
-        self.root.config(menu=menu)
-        fm = tk.Menu(menu, tearoff=0)
-        menu.add_cascade(label="檔案", menu=fm)
-        fm.add_command(label="設定 CSV 儲存路徑…", command=self._pick_csv_path)
-        fm.add_separator()
-        fm.add_command(label="離開", command=self._on_close)
+        menubar = self.menuBar()
+        file_menu = menubar.addMenu("檔案")
+        csv_act = QAction("設定 CSV 儲存路徑…", self)
+        csv_act.triggered.connect(self._pick_csv_path)
+        file_menu.addAction(csv_act)
+        file_menu.addSeparator()
+        quit_act = QAction("離開", self)
+        quit_act.triggered.connect(self.close)
+        file_menu.addAction(quit_act)
 
-        main = ttk.Frame(self.root)
-        main.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
+        central = QWidget()
+        self.setCentralWidget(central)
+        root_layout = QHBoxLayout(central)
+        root_layout.setContentsMargins(6, 6, 6, 6)
+        root_layout.setSpacing(6)
 
         # ---- video canvas ----
-        lf_video = ttk.LabelFrame(main, text="影像顯示")
-        lf_video.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-
-        self._canvas = tk.Canvas(lf_video, bg='#1a1a1a')
-        self._canvas.pack(fill=tk.BOTH, expand=True)
-        self._canvas.bind('<ButtonPress-1>', self._rb_press)
-        self._canvas.bind('<B1-Motion>', self._rb_drag)
-        self._canvas.bind('<ButtonRelease-1>', self._rb_release)
+        video_group = QGroupBox("影像顯示")
+        vg_layout = QVBoxLayout(video_group)
+        vg_layout.setContentsMargins(4, 4, 4, 4)
+        self._canvas = VideoCanvas()
+        self._canvas.set_rois(self._rois)
+        self._canvas.roi_drawn.connect(self._on_roi_drawn)
+        self._canvas.roi_moved.connect(self._on_roi_moved)
+        vg_layout.addWidget(self._canvas)
+        root_layout.addWidget(video_group, stretch=1)
 
         # ---- right panel ----
-        rp = ttk.Frame(main, width=320)
-        rp.pack(side=tk.RIGHT, fill=tk.Y, padx=(6, 0))
-        rp.pack_propagate(False)
+        right = QWidget()
+        right.setFixedWidth(320)
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(4)
 
         # Camera
-        lf_cam = ttk.LabelFrame(rp, text="影像來源")
-        lf_cam.pack(fill=tk.X, pady=3)
-        row = ttk.Frame(lf_cam)
-        row.pack(fill=tk.X, padx=6, pady=4)
-        ttk.Button(row, text="選擇來源…", command=self._select_camera).pack(side=tk.LEFT)
-        self._stream_btn = ttk.Button(row, text="開始串流", command=self._toggle_stream)
-        self._stream_btn.pack(side=tk.LEFT, padx=4)
-        self._cam_lbl = ttk.Label(lf_cam, text="未連線", foreground='#cc0000')
-        self._cam_lbl.pack(padx=6, pady=(0, 4))
+        cam_group = QGroupBox("影像來源")
+        cam_layout = QVBoxLayout(cam_group)
+        btn_row = QHBoxLayout()
+        src_btn = QPushButton("選擇來源…")
+        src_btn.clicked.connect(self._select_camera)
+        self._stream_btn = QPushButton("開始串流")
+        self._stream_btn.clicked.connect(self._toggle_stream)
+        btn_row.addWidget(src_btn)
+        btn_row.addWidget(self._stream_btn)
+        cam_layout.addLayout(btn_row)
+        self._cam_lbl = QLabel("未連線")
+        self._cam_lbl.setStyleSheet("color: #cc0000;")
+        self._cam_lbl.setAlignment(Qt.AlignCenter)
+        cam_layout.addWidget(self._cam_lbl)
+        right_layout.addWidget(cam_group)
 
         # ROI
-        lf_roi = ttk.LabelFrame(rp, text="辨識區域 (ROI)")
-        lf_roi.pack(fill=tk.X, pady=3)
-        type_row = ttk.Frame(lf_roi)
-        type_row.pack(fill=tk.X, padx=6, pady=2)
-        self._roi_type = tk.StringVar(value='pointer')
-        ttk.Radiobutton(type_row, text="指針表", variable=self._roi_type, value='pointer').pack(side=tk.LEFT)
-        ttk.Radiobutton(type_row, text="碼表 (數字)", variable=self._roi_type, value='digital').pack(side=tk.LEFT)
-        btn_row = ttk.Frame(lf_roi)
-        btn_row.pack(fill=tk.X, padx=6, pady=2)
-        self._roi_btn = ttk.Button(btn_row, text="框選區域", command=self._toggle_roi_select)
-        self._roi_btn.pack(side=tk.LEFT)
-        ttk.Button(btn_row, text="重新命名", command=self._rename_roi).pack(side=tk.LEFT, padx=4)
-        btn_row2 = ttk.Frame(lf_roi)
-        btn_row2.pack(fill=tk.X, padx=6, pady=2)
-        ttk.Button(btn_row2, text="刪除選取", command=self._delete_roi).pack(side=tk.LEFT)
-        ttk.Button(btn_row2, text="清除全部", command=self._clear_rois).pack(side=tk.LEFT, padx=4)
-        ttk.Button(lf_roi, text="指針表校準…", command=self._calibrate).pack(padx=6, pady=2, anchor=tk.W)
-        self._roi_lb = tk.Listbox(lf_roi, height=5, selectmode=tk.SINGLE)
-        self._roi_lb.pack(fill=tk.X, padx=6, pady=(0, 4))
+        roi_group = QGroupBox("辨識區域 (ROI)")
+        roi_layout = QVBoxLayout(roi_group)
+
+        type_row = QHBoxLayout()
+        self._roi_type_group = QButtonGroup(self)
+        self._ptr_radio = QRadioButton("指針表")
+        self._dig_radio = QRadioButton("碼表 (數字)")
+        self._ptr_radio.setChecked(True)
+        self._roi_type_group.addButton(self._ptr_radio, 0)
+        self._roi_type_group.addButton(self._dig_radio, 1)
+        type_row.addWidget(self._ptr_radio)
+        type_row.addWidget(self._dig_radio)
+        roi_layout.addLayout(type_row)
+
+        btn_row1 = QHBoxLayout()
+        self._roi_btn = QPushButton("框選區域")
+        self._roi_btn.clicked.connect(self._toggle_roi_select)
+        rename_btn = QPushButton("重新命名")
+        rename_btn.clicked.connect(self._rename_roi)
+        btn_row1.addWidget(self._roi_btn)
+        btn_row1.addWidget(rename_btn)
+        roi_layout.addLayout(btn_row1)
+
+        btn_row2 = QHBoxLayout()
+        del_btn = QPushButton("刪除選取")
+        del_btn.clicked.connect(self._delete_roi)
+        clear_btn = QPushButton("清除全部")
+        clear_btn.clicked.connect(self._clear_rois)
+        btn_row2.addWidget(del_btn)
+        btn_row2.addWidget(clear_btn)
+        roi_layout.addLayout(btn_row2)
+
+        calib_btn = QPushButton("指針表校準…")
+        calib_btn.clicked.connect(self._calibrate)
+        roi_layout.addWidget(calib_btn)
+
+        self._roi_lb = QListWidget()
+        self._roi_lb.setMaximumHeight(100)
+        roi_layout.addWidget(self._roi_lb)
+        right_layout.addWidget(roi_group)
 
         # Results
-        lf_res = ttk.LabelFrame(rp, text="辨識結果")
-        lf_res.pack(fill=tk.BOTH, expand=True, pady=3)
-        self._result_txt = tk.Text(lf_res, height=7, state=tk.DISABLED,
-                                   font=('Consolas', 9))
-        self._result_txt.pack(fill=tk.BOTH, expand=True, padx=6, pady=4)
-        ttk.Button(lf_res, text="立即擷取並記錄", command=self._manual_capture).pack(pady=(0, 4))
+        res_group = QGroupBox("辨識結果")
+        res_layout = QVBoxLayout(res_group)
+        self._result_txt = QTextEdit()
+        self._result_txt.setReadOnly(True)
+        self._result_txt.setFont(QFont("Consolas", 9))
+        res_layout.addWidget(self._result_txt)
+        capture_btn = QPushButton("立即擷取並記錄")
+        capture_btn.clicked.connect(self._manual_capture)
+        res_layout.addWidget(capture_btn)
+        right_layout.addWidget(res_group, stretch=1)
 
         # Scheduler
-        lf_sched = ttk.LabelFrame(rp, text="排程記錄")
-        lf_sched.pack(fill=tk.X, pady=3)
-        sr = ttk.Frame(lf_sched)
-        sr.pack(fill=tk.X, padx=6, pady=4)
-        ttk.Label(sr, text="間隔 (秒):").pack(side=tk.LEFT)
-        self._interval_var = tk.StringVar(value='60')
-        ttk.Entry(sr, textvariable=self._interval_var, width=7).pack(side=tk.LEFT, padx=4)
-        self._sched_btn = ttk.Button(sr, text="開始排程", command=self._toggle_scheduler)
-        self._sched_btn.pack(side=tk.LEFT)
-        self._sched_lbl = ttk.Label(lf_sched, text="排程：停止", foreground='gray')
-        self._sched_lbl.pack(padx=6, pady=(0, 4))
+        sched_group = QGroupBox("排程記錄")
+        sched_layout = QVBoxLayout(sched_group)
+        sr = QHBoxLayout()
+        sr.addWidget(QLabel("間隔 (秒):"))
+        self._interval_edit = QLineEdit("60")
+        self._interval_edit.setFixedWidth(60)
+        sr.addWidget(self._interval_edit)
+        self._sched_btn = QPushButton("開始排程")
+        self._sched_btn.clicked.connect(self._toggle_scheduler)
+        sr.addWidget(self._sched_btn)
+        sched_layout.addLayout(sr)
+        self._sched_lbl = QLabel("排程：停止")
+        self._sched_lbl.setStyleSheet("color: gray;")
+        sched_layout.addWidget(self._sched_lbl)
+        right_layout.addWidget(sched_group)
 
-        # CSV path
-        lf_csv = ttk.LabelFrame(rp, text="CSV 輸出")
-        lf_csv.pack(fill=tk.X, pady=3)
-        self._csv_lbl = ttk.Label(lf_csv, text=self._exporter.filepath,
-                                  wraplength=300, foreground='#555')
-        self._csv_lbl.pack(padx=6, pady=4)
+        # CSV
+        csv_group = QGroupBox("CSV 輸出")
+        csv_layout = QVBoxLayout(csv_group)
+        self._csv_lbl = QLabel(self._exporter.filepath)
+        self._csv_lbl.setStyleSheet("color: #555555;")
+        self._csv_lbl.setWordWrap(True)
+        csv_layout.addWidget(self._csv_lbl)
+        right_layout.addWidget(csv_group)
+
+        root_layout.addWidget(right)
 
     # ------------------------------------------------------------------
     # Camera
     # ------------------------------------------------------------------
 
     def _select_camera(self):
-        d = CameraDialog(self.root)
-        if not d.result:
+        dlg = CameraDialog(self)
+        if dlg.exec_() != QDialog.Accepted:
             return
-        cfg = d.result
+        cfg = dlg.result_data
         ok = False
         if cfg['type'] == 'usb':
             ok = self._camera.open_usb(int(cfg['usb_index']))
@@ -580,182 +739,130 @@ class FMCSApp:
             ok = self._camera.open_rtsp(cfg['url'], cfg['username'], cfg['password'])
 
         if ok:
-            self._cam_lbl.config(text=f"已連線: {cfg['type'].upper()}", foreground='#007700')
+            self._cam_lbl.setText(f"已連線: {cfg['type'].upper()}")
+            self._cam_lbl.setStyleSheet("color: #007700;")
         else:
-            self._cam_lbl.config(text="連線失敗", foreground='#cc0000')
-            messagebox.showerror("錯誤", "無法連線至影像來源，請確認設定是否正確。")
+            self._cam_lbl.setText("連線失敗")
+            self._cam_lbl.setStyleSheet("color: #cc0000;")
+            QMessageBox.critical(self, "錯誤", "無法連線至影像來源，請確認設定是否正確。")
 
     def _toggle_stream(self):
         if not self._streaming:
             self._streaming = True
-            self._stream_btn.config(text="停止串流")
+            self._stream_btn.setText("停止串流")
             threading.Thread(target=self._capture_loop, daemon=True).start()
         else:
             self._streaming = False
-            self._stream_btn.config(text="開始串流")
+            self._stream_btn.setText("開始串流")
             self._camera.release()
-            self._cam_lbl.config(text="未連線", foreground='#cc0000')
+            self._cam_lbl.setText("未連線")
+            self._cam_lbl.setStyleSheet("color: #cc0000;")
             self._current_frame = None
-            self._canvas.delete('all')
+            self._canvas.clear()
 
     def _capture_loop(self):
         while self._streaming:
             ok, frame = self._camera.read()
             if ok and frame is not None:
                 self._current_frame = frame.copy()
-                display = self._rois.draw(frame.copy())
                 if not self._frame_q.full():
-                    self._frame_q.put(display)
+                    self._frame_q.put(frame.copy())
             time.sleep(0.033)
 
     # ------------------------------------------------------------------
-    # Display tick
+    # Display tick (main thread, QTimer)
     # ------------------------------------------------------------------
 
     def _tick(self):
-        try:
-            if not self._frame_q.empty():
-                frame = self._frame_q.get_nowait()
-                cw = self._canvas.winfo_width()
-                ch = self._canvas.winfo_height()
-                if cw > 1 and ch > 1:
-                    fh, fw = frame.shape[:2]
-                    scale = min(cw / fw, ch / fh)
-                    nw, nh = int(fw * scale), int(fh * scale)
-                    resized = cv2.resize(frame, (nw, nh), interpolation=cv2.INTER_AREA)
-                    rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
-                    photo = ImageTk.PhotoImage(Image.fromarray(rgb))
-                    ox = (cw - nw) // 2
-                    oy = (ch - nh) // 2
-                    self._canvas.delete('frame')
-                    self._canvas.create_image(ox, oy, anchor=tk.NW, image=photo, tags='frame')
-                    self._canvas._photo = photo
-                    self._scale, self._off_x, self._off_y = scale, ox, oy
+        if not self._frame_q.empty():
+            frame = self._frame_q.get_nowait()
+            display = self._rois.draw(frame)
+            cw = self._canvas.width()
+            ch = self._canvas.height()
+            fh, fw = display.shape[:2]
+            scale = min(cw / fw, ch / fh)
+            nw, nh = int(fw * scale), int(fh * scale)
+            resized = cv2.resize(display, (nw, nh), interpolation=cv2.INTER_AREA)
+            rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
+            h, w, c = rgb.shape
+            qimg = QImage(rgb.data, w, h, w * c, QImage.Format_RGB888)
+            self._canvas.setPixmap(QPixmap.fromImage(qimg))
+            off_x = (cw - nw) // 2
+            off_y = (ch - nh) // 2
+            self._canvas.update_transform(scale, off_x, off_y)
 
-            # Update scheduler countdown label
-            if self._scheduler.running:
-                rem = self._scheduler.remaining()
-                if rem is not None:
-                    self._sched_lbl.config(
-                        text=f"排程：運行中，下次記錄於 {int(rem)} 秒後",
-                        foreground='#007700')
-        except Exception:
-            pass
-        self.root.after(33, self._tick)
+        if self._pending_capture:
+            self._pending_capture = False
+            results = self._read_rois()
+            self._show_results(results)
+            for i, data in results.items():
+                self._exporter.write_row(i + 1, data['name'], data['type'],
+                                         data['value'], data.get('angle'))
+
+        if self._scheduler.running:
+            rem = self._scheduler.remaining()
+            if rem is not None:
+                self._sched_lbl.setText(f"排程：運行中，下次記錄於 {int(rem)} 秒後")
+                self._sched_lbl.setStyleSheet("color: #007700;")
 
     # ------------------------------------------------------------------
-    # ROI rubber-band selection
+    # ROI
     # ------------------------------------------------------------------
 
     def _toggle_roi_select(self):
-        self._selecting_roi = not self._selecting_roi
-        if self._selecting_roi:
-            self._roi_btn.config(text="取消框選")
-            self._canvas.config(cursor='crosshair')
+        if not self._canvas._selecting:
+            self._roi_btn.setText("取消框選")
+            self._canvas.start_selection()
         else:
-            self._roi_btn.config(text="框選區域")
-            self._canvas.config(cursor='')
+            self._roi_btn.setText("框選區域")
+            self._canvas.stop_selection()
 
-    def _rb_press(self, event):
-        if self._selecting_roi:
-            self._rb_start = (event.x, event.y)
-        else:
-            # Hit-test existing ROIs to start drag-move
-            fx, fy = self._c2f(event.x, event.y)
-            for i, (x, y, w, h, *_) in enumerate(self._rois.rois):
-                if x <= fx <= x + w and y <= fy <= y + h:
-                    self._drag_roi_idx = i
-                    self._drag_start = (event.x, event.y)
-                    self._drag_origin = (x, y)
-                    self._canvas.config(cursor='fleur')
-                    break
-
-    def _rb_drag(self, event):
-        if self._selecting_roi and self._rb_start:
-            if self._rb_id:
-                self._canvas.delete(self._rb_id)
-            x0, y0 = self._rb_start
-            self._rb_id = self._canvas.create_rectangle(
-                x0, y0, event.x, event.y,
-                outline='yellow', width=2, tags='rb')
-        elif self._drag_roi_idx is not None:
-            fdx = int((event.x - self._drag_start[0]) / self._scale)
-            fdy = int((event.y - self._drag_start[1]) / self._scale)
-            ox, oy = self._drag_origin
-            _, _, w, h, gtype, name = self._rois.rois[self._drag_roi_idx]
-            self._rois.rois[self._drag_roi_idx] = (max(0, ox + fdx), max(0, oy + fdy), w, h, gtype, name)
-
-    def _rb_release(self, event):
-        if self._drag_roi_idx is not None:
-            self._drag_roi_idx = None
-            self._drag_start = None
-            self._drag_origin = None
-            self._canvas.config(cursor='')
-            self._refresh_roi_list()
-            self._save_config()
-            return
-        if not (self._selecting_roi and self._rb_start):
-            return
-        x0, y0 = self._rb_start
-        x1, y1 = event.x, event.y
-        if self._rb_id:
-            self._canvas.delete(self._rb_id)
-            self._rb_id = None
-        self._rb_start = None
-
-        # Convert canvas → frame coordinates
-        fx0, fy0 = self._c2f(min(x0, x1), min(y0, y1))
-        fx1, fy1 = self._c2f(max(x0, x1), max(y0, y1))
-        fw, fh = fx1 - fx0, fy1 - fy0
-        if fw > 10 and fh > 10:
-            auto_name = f"ROI{len(self._rois.rois) + 1}"
-            self._rois.add(fx0, fy0, fw, fh, self._roi_type.get(), auto_name)
-            self._refresh_roi_list()
-            self._save_config()
-
-        self._toggle_roi_select()
-
-    def _c2f(self, cx, cy):
-        fx = int((cx - self._off_x) / self._scale)
-        fy = int((cy - self._off_y) / self._scale)
-        return fx, fy
-
-    def _rename_roi(self):
-        sel = self._roi_lb.curselection()
-        if not sel:
-            messagebox.showinfo("提示", "請先在清單中選取要重新命名的區域")
-            return
-        idx = sel[0]
-        x, y, w, h, gtype, current_name = self._rois.rois[idx]
-        new_name = simpledialog.askstring("重新命名", "請輸入新名稱:",
-                                          initialvalue=current_name, parent=self.root)
-        if new_name is None:
-            return
-        self._rois.rois[idx] = (x, y, w, h, gtype, new_name.strip() or current_name)
+    def _on_roi_drawn(self, fx0, fy0, fw, fh):
+        self._roi_btn.setText("框選區域")
+        gauge_type = 'pointer' if self._ptr_radio.isChecked() else 'digital'
+        auto_name = f"ROI{len(self._rois.rois) + 1}"
+        self._rois.add(fx0, fy0, fw, fh, gauge_type, auto_name)
         self._refresh_roi_list()
         self._save_config()
 
+    def _on_roi_moved(self):
+        self._refresh_roi_list()
+        self._save_config()
+
+    def _rename_roi(self):
+        row = self._roi_lb.currentRow()
+        if row < 0:
+            QMessageBox.information(self, "提示", "請先在清單中選取要重新命名的區域")
+            return
+        x, y, w, h, gtype, current_name = self._rois.rois[row]
+        new_name, ok = QInputDialog.getText(self, "重新命名", "請輸入新名稱:",
+                                            text=current_name)
+        if ok:
+            self._rois.rois[row] = (x, y, w, h, gtype, new_name.strip() or current_name)
+            self._refresh_roi_list()
+            self._save_config()
+
     def _delete_roi(self):
-        sel = self._roi_lb.curselection()
-        if sel:
-            self._rois.remove(sel[0])
+        row = self._roi_lb.currentRow()
+        if row >= 0:
+            self._rois.remove(row)
             self._refresh_roi_list()
             self._save_config()
 
     def _clear_rois(self):
         self._rois.clear()
-        self._roi_lb.delete(0, tk.END)
+        self._roi_lb.clear()
         self._save_config()
 
     def _refresh_roi_list(self):
-        self._roi_lb.delete(0, tk.END)
+        self._roi_lb.clear()
         for i, (x, y, w, h, gtype, name) in enumerate(self._rois.rois):
             label = '指針' if gtype == 'pointer' else '碼表'
             display = name if name else f"ROI{i + 1}"
-            self._roi_lb.insert(tk.END, f"{display}: {label}  ({x},{y})  {w}×{h}")
+            self._roi_lb.addItem(f"{display}: {label}  ({x},{y})  {w}×{h}")
 
     def _calibrate(self):
-        CalibrationDialog(self.root, self._ptr_reader)
+        CalibrationDialog(self, self._ptr_reader).exec_()
 
     # ------------------------------------------------------------------
     # Recognition
@@ -779,36 +886,32 @@ class FMCSApp:
         return results
 
     def _show_results(self, results):
-        self._result_txt.config(state=tk.NORMAL)
-        self._result_txt.delete('1.0', tk.END)
         ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        self._result_txt.insert(tk.END, f"[{ts}]\n")
+        lines = [f"[{ts}]"]
         if not results:
-            self._result_txt.insert(tk.END, "（無 ROI 區域）\n")
+            lines.append("（無 ROI 區域）")
         for i, data in results.items():
             tag = data['name'] if data['name'] else f"ROI{i + 1}"
             if data['type'] == 'pointer':
-                v = data['value']
-                a = data['angle']
-                line = (f"{tag} [指針]: {v if v is not None else '—'}"
-                        + (f"  (角度 {a}°)" if a is not None else "") + "\n")
+                v, a = data['value'], data['angle']
+                line = f"{tag} [指針]: {v if v is not None else '—'}"
+                if a is not None:
+                    line += f"  (角度 {a}°)"
             else:
                 v = data['value']
-                line = f"{tag} [碼表]: {v if v else '—'}\n"
-            self._result_txt.insert(tk.END, line)
-        self._result_txt.config(state=tk.DISABLED)
+                line = f"{tag} [碼表]: {v if v else '—'}"
+            lines.append(line)
+        self._result_txt.setPlainText('\n'.join(lines))
 
     def _manual_capture(self):
         results = self._read_rois()
         self._show_results(results)
         for i, data in results.items():
-            self._exporter.write_row(i + 1, data['name'], data['type'], data['value'], data.get('angle'))
+            self._exporter.write_row(i + 1, data['name'], data['type'],
+                                     data['value'], data.get('angle'))
 
-    def _on_scheduled(self):
-        results = self._read_rois()
-        self.root.after(0, self._show_results, results)
-        for i, data in results.items():
-            self._exporter.write_row(i + 1, data['name'], data['type'], data['value'], data.get('angle'))
+    def _on_scheduled_trigger(self):
+        self._pending_capture = True
 
     # ------------------------------------------------------------------
     # Scheduler
@@ -817,31 +920,33 @@ class FMCSApp:
     def _toggle_scheduler(self):
         if not self._scheduler.running:
             try:
-                interval = int(self._interval_var.get())
+                interval = int(self._interval_edit.text())
                 assert interval >= 1
             except (ValueError, AssertionError):
-                messagebox.showerror("錯誤", "請輸入有效的間隔秒數（≥1）")
+                QMessageBox.critical(self, "錯誤", "請輸入有效的間隔秒數（≥1）")
                 return
             self._scheduler.start(interval)
-            self._sched_btn.config(text="停止排程")
+            self._sched_btn.setText("停止排程")
         else:
             self._scheduler.stop()
-            self._sched_btn.config(text="開始排程")
-            self._sched_lbl.config(text="排程：停止", foreground='gray')
+            self._sched_btn.setText("開始排程")
+            self._sched_lbl.setText("排程：停止")
+            self._sched_lbl.setStyleSheet("color: gray;")
 
     # ------------------------------------------------------------------
     # CSV path
     # ------------------------------------------------------------------
 
     def _pick_csv_path(self):
-        path = filedialog.asksaveasfilename(
-            defaultextension='.csv',
-            filetypes=[('CSV 檔案', '*.csv'), ('所有檔案', '*.*')],
-            initialfile=f"fmcs_ocr_{datetime.now().strftime('%Y%m%d')}.csv"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "設定 CSV 儲存路徑",
+            os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                         'ocr_log', f"fmcs_ocr_{datetime.now().strftime('%Y%m%d')}.csv"),
+            "CSV 檔案 (*.csv);;所有檔案 (*)"
         )
         if path:
             self._exporter.set_path(path)
-            self._csv_lbl.config(text=path)
+            self._csv_lbl.setText(path)
             self._save_config()
 
     # ------------------------------------------------------------------
@@ -858,9 +963,10 @@ class FMCSApp:
                 cfg = json.load(f)
             if csv_path := cfg.get('csv_path'):
                 self._exporter.set_path(csv_path)
-                self._csv_lbl.config(text=csv_path)
+                self._csv_lbl.setText(csv_path)
             for r in cfg.get('rois', []):
-                self._rois.add(r['x'], r['y'], r['w'], r['h'], r['gauge_type'], r.get('name', ''))
+                self._rois.add(r['x'], r['y'], r['w'], r['h'],
+                               r['gauge_type'], r.get('name', ''))
             if self._rois.rois:
                 self._refresh_roi_list()
         except Exception:
@@ -882,11 +988,11 @@ class FMCSApp:
     # Close
     # ------------------------------------------------------------------
 
-    def _on_close(self):
+    def closeEvent(self, event):
         self._streaming = False
         self._scheduler.stop()
         self._camera.release()
-        self.root.destroy()
+        event.accept()
 
 
 # ---------------------------------------------------------------------------
@@ -894,10 +1000,11 @@ class FMCSApp:
 # ---------------------------------------------------------------------------
 
 def main():
-    root = tk.Tk()
-    app = FMCSApp(root)
-    root.protocol("WM_DELETE_WINDOW", app._on_close)
-    root.mainloop()
+    app = QApplication(sys.argv)
+    app.setFont(QFont("Microsoft YaHei", 9))
+    win = FMCSApp()
+    win.show()
+    sys.exit(app.exec_())
 
 
 if __name__ == '__main__':

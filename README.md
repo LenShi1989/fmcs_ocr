@@ -13,6 +13,7 @@ pip install -r requirements.txt        # 安裝txt裡面的所有套件
 
 AOI引用opencv相關技術
 使用ocr相關技術
+gui使用pyqt5
 
 影像輸入來源
 
