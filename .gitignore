@@ -484,3 +484,4 @@ $RECYCLE.BIN/
 venv310/
 ocr_log/
 *.csv
+*.json
