@@ -103,14 +103,14 @@ pyinstaller --noconfirm --onefile --windowed ^
   fmcs_ocr.py
 ```
 
-打包後 `dist\fmcs_ocr\` 結構：
+打包後輸出（`--onefile` 模式）：
 
 ```
-dist\fmcs_ocr\
-├── fmcs_ocr.exe   ← PE 表頭內已嵌入 icon
-├── icon.ico       ← --add-data 複製進來，供 QIcon 執行時讀取
-└── ...
+dist\
+└── fmcs_ocr.exe   ← 單一執行檔，icon 與 icon.ico 均已封裝其中
 ```
+
+執行時 PyInstaller 會將 `--add-data` 的檔案解壓縮至系統暫存目錄（`sys._MEIPASS`），程式碼從該路徑讀取 `icon.ico`。
 
 ### 圖示套用範圍
 

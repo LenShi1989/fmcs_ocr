@@ -1041,11 +1041,11 @@ class FMCSApp(QMainWindow):
 def main():
     app = QApplication(sys.argv)
     app.setFont(QFont("Microsoft YaHei", 9))
-    _icon_path = os.path.join(
-        os.path.dirname(sys.executable) if getattr(sys, 'frozen', False)
-        else os.path.dirname(os.path.abspath(__file__)),
-        "icon.ico"
-    )
+    if getattr(sys, 'frozen', False):
+        _base = getattr(sys, '_MEIPASS', os.path.dirname(sys.executable))
+    else:
+        _base = os.path.dirname(os.path.abspath(__file__))
+    _icon_path = os.path.join(_base, "icon.ico")
     if os.path.isfile(_icon_path):
         app.setWindowIcon(QIcon(_icon_path))
     win = FMCSApp()
