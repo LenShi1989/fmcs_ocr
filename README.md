@@ -12,7 +12,7 @@ pip install -r requirements.txt        # 安裝txt裡面的所有套件
 # fmcs_ocr
 
 AOI引用opencv相關技術
-使用ocr相關技術
+使用 Google Tesseract OCR
 gui使用pyqt5
 
 影像輸入來源
