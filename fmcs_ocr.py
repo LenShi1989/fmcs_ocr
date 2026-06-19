@@ -5,6 +5,7 @@ FMCS OCR - 儀表影像辨識系統
 支援 USB Webcam / IP Cam (HTTP/RTSP)，框選指針表與碼表辨識，排程記錄並匯出 CSV。
 """
 
+import pytesseract
 import cv2
 import numpy as np
 import sys
@@ -24,8 +25,9 @@ from PyQt5.QtWidgets import (
     QMessageBox, QFileDialog, QInputDialog, QAction, QSizePolicy,
 )
 from PyQt5.QtCore import Qt, QTimer, QRect, pyqtSignal
-from PyQt5.QtGui import QPixmap, QImage, QPainter, QPen, QColor, QFont
-import pytesseract
+from PyQt5.QtGui import QPixmap, QImage, QPainter, QPen, QColor, QFont, QIcon
+app = QApplication(sys.argv)
+app.setWindowIcon(QIcon("icon.ico"))
 
 
 # ---------------------------------------------------------------------------
@@ -48,6 +50,7 @@ def _setup_tesseract():
         if os.path.isfile(_p):
             pytesseract.pytesseract.tesseract_cmd = _p
             return
+
 
 _setup_tesseract()
 
@@ -148,7 +151,8 @@ class ROISelector:
             cv2.rectangle(frame, (x, y), (x + w, y + h), color, 2)
             display_name = name if name else f"ROI{i + 1}"
             label = f"{display_name}:{'指針' if gtype == 'pointer' else '碼表'}"
-            _put_text_unicode(frame, label, (x, max(y - 18, 0)), color_bgr=color)
+            _put_text_unicode(
+                frame, label, (x, max(y - 18, 0)), color_bgr=color)
         return frame
 
 
@@ -225,7 +229,9 @@ class PointerGaugeReader:
             if span == 0:
                 return None, round(angle, 1)
 
-            value = self.min_value + (angle - self.min_angle) / span * (self.max_value - self.min_value)
+            value = self.min_value + \
+                (angle - self.min_angle) / span * \
+                (self.max_value - self.min_value)
             value = max(self.min_value, min(self.max_value, value))
             return round(value, 2), round(angle, 1)
 
@@ -254,7 +260,8 @@ class DigitalGaugeReader:
                 binary = cv2.resize(binary, None, fx=scale, fy=scale,
                                     interpolation=cv2.INTER_CUBIC)
             pil = Image.fromarray(binary)
-            text = pytesseract.image_to_string(pil, config=self._CONFIG).strip()
+            text = pytesseract.image_to_string(
+                pil, config=self._CONFIG).strip()
             nums = re.findall(r'-?\d+\.?\d*', text)
             return nums[0] if nums else None
         except Exception:
@@ -310,7 +317,8 @@ class CSVExporter:
 
     @staticmethod
     def _default_path():
-        log_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ocr_log')
+        log_dir = os.path.join(os.path.dirname(
+            os.path.abspath(__file__)), 'ocr_log')
         os.makedirs(log_dir, exist_ok=True)
         return os.path.join(log_dir, f"fmcs_ocr_{datetime.now().strftime('%Y%m%d')}.csv")
 
@@ -413,7 +421,8 @@ class VideoCanvas(QLabel):
             fdy = int((event.y() - self._drag_start.y()) / self._scale)
             ox, oy = self._drag_origin
             _, _, w, h, gtype, name = self._rois.rois[self._drag_idx]
-            self._rois.rois[self._drag_idx] = (max(0, ox + fdx), max(0, oy + fdy), w, h, gtype, name)
+            self._rois.rois[self._drag_idx] = (
+                max(0, ox + fdx), max(0, oy + fdy), w, h, gtype, name)
 
     def mouseReleaseEvent(self, event):
         if event.button() != Qt.LeftButton:
@@ -501,7 +510,8 @@ class CameraDialog(QDialog):
 
         self._src_group.buttonClicked.connect(self._refresh)
 
-        btn_box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        btn_box = QDialogButtonBox(
+            QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         btn_box.button(QDialogButtonBox.Ok).setText("連線")
         btn_box.button(QDialogButtonBox.Cancel).setText("取消")
         btn_box.accepted.connect(self._ok)
@@ -553,12 +563,13 @@ class CalibrationDialog(QDialog):
         layout.addRow("最大角度 (°):", self._max_a)
 
         hint = QLabel("角度基準: 0°=12點鐘方向，順時針為正\n"
-                       "例: 最小刻度在 7點鐘 → -135°，最大在 5點鐘 → 135°")
+                      "例: 最小刻度在 7點鐘 → -135°，最大在 5點鐘 → 135°")
         hint.setStyleSheet("color: gray;")
         hint.setWordWrap(True)
         layout.addRow(hint)
 
-        btn_box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        btn_box = QDialogButtonBox(
+            QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         btn_box.button(QDialogButtonBox.Ok).setText("套用")
         btn_box.button(QDialogButtonBox.Cancel).setText("關閉")
         btn_box.accepted.connect(self._apply)
@@ -758,9 +769,11 @@ class FMCSApp(QMainWindow):
         if cfg['type'] == 'usb':
             ok = self._camera.open_usb(int(cfg['usb_index']))
         elif cfg['type'] == 'http':
-            ok = self._camera.open_http(cfg['url'], cfg['username'], cfg['password'])
+            ok = self._camera.open_http(
+                cfg['url'], cfg['username'], cfg['password'])
         elif cfg['type'] == 'rtsp':
-            ok = self._camera.open_rtsp(cfg['url'], cfg['username'], cfg['password'])
+            ok = self._camera.open_rtsp(
+                cfg['url'], cfg['username'], cfg['password'])
 
         if ok:
             self._cam_lbl.setText(f"已連線: {cfg['type'].upper()}")
@@ -806,7 +819,8 @@ class FMCSApp(QMainWindow):
             fh, fw = display.shape[:2]
             scale = min(cw / fw, ch / fh)
             nw, nh = int(fw * scale), int(fh * scale)
-            resized = cv2.resize(display, (nw, nh), interpolation=cv2.INTER_AREA)
+            resized = cv2.resize(
+                display, (nw, nh), interpolation=cv2.INTER_AREA)
             rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
             h, w, c = rgb.shape
             qimg = QImage(rgb.data, w, h, w * c, QImage.Format_RGB888)
@@ -862,7 +876,8 @@ class FMCSApp(QMainWindow):
         new_name, ok = QInputDialog.getText(self, "重新命名", "請輸入新名稱:",
                                             text=current_name)
         if ok:
-            self._rois.rois[row] = (x, y, w, h, gtype, new_name.strip() or current_name)
+            self._rois.rois[row] = (
+                x, y, w, h, gtype, new_name.strip() or current_name)
             self._refresh_roi_list()
             self._save_config()
 
@@ -903,10 +918,12 @@ class FMCSApp(QMainWindow):
                 continue
             if gtype == 'pointer':
                 value, angle = self._ptr_reader.read(crop)
-                results[i] = {'type': 'pointer', 'value': value, 'angle': angle, 'name': name}
+                results[i] = {'type': 'pointer', 'value': value,
+                              'angle': angle, 'name': name}
             else:
                 value = self._dig_reader.read(crop)
-                results[i] = {'type': 'digital', 'value': value, 'angle': None, 'name': name}
+                results[i] = {'type': 'digital',
+                              'value': value, 'angle': None, 'name': name}
         return results
 
     def _show_results(self, results):
