@@ -482,3 +482,4 @@ $RECYCLE.BIN/
 *.swp
 
 venv310/
+ocr_log/

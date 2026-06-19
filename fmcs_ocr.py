@@ -14,6 +14,7 @@ import time
 import csv
 import os
 import re
+import json
 import queue
 from datetime import datetime
 from PIL import Image, ImageTk
@@ -431,12 +432,17 @@ class FMCSApp:
         # ROI rubber-band state (canvas coordinates)
         self._rb_start = None
         self._rb_id = None
+        # ROI drag-move state
+        self._drag_roi_idx = None
+        self._drag_start = None
+        self._drag_origin = None
         # Display transform
         self._scale = 1.0
         self._off_x = 0
         self._off_y = 0
 
         self._build_ui()
+        self._load_config()
         self._tick()
 
     # ------------------------------------------------------------------
@@ -620,6 +626,16 @@ class FMCSApp:
     def _rb_press(self, event):
         if self._selecting_roi:
             self._rb_start = (event.x, event.y)
+        else:
+            # Hit-test existing ROIs to start drag-move
+            fx, fy = self._c2f(event.x, event.y)
+            for i, (x, y, w, h, _) in enumerate(self._rois.rois):
+                if x <= fx <= x + w and y <= fy <= y + h:
+                    self._drag_roi_idx = i
+                    self._drag_start = (event.x, event.y)
+                    self._drag_origin = (x, y)
+                    self._canvas.config(cursor='fleur')
+                    break
 
     def _rb_drag(self, event):
         if self._selecting_roi and self._rb_start:
@@ -629,8 +645,21 @@ class FMCSApp:
             self._rb_id = self._canvas.create_rectangle(
                 x0, y0, event.x, event.y,
                 outline='yellow', width=2, tags='rb')
+        elif self._drag_roi_idx is not None:
+            fdx = int((event.x - self._drag_start[0]) / self._scale)
+            fdy = int((event.y - self._drag_start[1]) / self._scale)
+            ox, oy = self._drag_origin
+            _, _, w, h, gtype = self._rois.rois[self._drag_roi_idx]
+            self._rois.rois[self._drag_roi_idx] = (max(0, ox + fdx), max(0, oy + fdy), w, h, gtype)
 
     def _rb_release(self, event):
+        if self._drag_roi_idx is not None:
+            self._drag_roi_idx = None
+            self._drag_start = None
+            self._drag_origin = None
+            self._canvas.config(cursor='')
+            self._refresh_roi_list()
+            return
         if not (self._selecting_roi and self._rb_start):
             return
         x0, y0 = self._rb_start
@@ -758,6 +787,32 @@ class FMCSApp:
         if path:
             self._exporter.set_path(path)
             self._csv_lbl.config(text=path)
+            self._save_config()
+
+    # ------------------------------------------------------------------
+    # Config persistence
+    # ------------------------------------------------------------------
+
+    _CONFIG_FILE = 'fmcs_ocr_config.json'
+
+    def _load_config(self):
+        if not os.path.exists(self._CONFIG_FILE):
+            return
+        try:
+            with open(self._CONFIG_FILE, 'r', encoding='utf-8') as f:
+                cfg = json.load(f)
+            if csv_path := cfg.get('csv_path'):
+                self._exporter.set_path(csv_path)
+                self._csv_lbl.config(text=csv_path)
+        except Exception:
+            pass
+
+    def _save_config(self):
+        try:
+            with open(self._CONFIG_FILE, 'w', encoding='utf-8') as f:
+                json.dump({'csv_path': self._exporter.filepath}, f, ensure_ascii=False)
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # Close
