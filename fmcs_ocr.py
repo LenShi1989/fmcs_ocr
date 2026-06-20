@@ -23,7 +23,7 @@ from PyQt5.QtWidgets import (
     QPushButton, QRadioButton, QButtonGroup, QListWidget, QTextEdit,
     QLineEdit, QGroupBox, QDialog, QFormLayout, QDialogButtonBox,
     QMessageBox, QFileDialog, QInputDialog, QAction, QSizePolicy,
-    QProgressBar, QSpinBox, QDoubleSpinBox, QComboBox,
+    QProgressBar, QSpinBox, QDoubleSpinBox, QComboBox, QCheckBox,
 )
 from PyQt5.QtCore import Qt, QTimer, QRect, pyqtSignal
 from PyQt5.QtGui import QPixmap, QImage, QPainter, QPen, QColor, QFont, QIcon
@@ -863,6 +863,15 @@ class FMCSApp(QMainWindow):
         self._streaming = False
         self._pending_capture = False
 
+        # Retry-on-empty state (scheduler only)
+        self._retry_on_empty = True
+        self._retry_interval = 1.0
+        self._max_retries = 10
+        self._retry_count = 0
+        self._retry_pending = False
+        self._retry_at = None
+        self._skip_notice_until = 0.0
+
         self._build_ui()
         self._load_config()
 
@@ -996,6 +1005,31 @@ class FMCSApp(QMainWindow):
         self._sched_btn.clicked.connect(self._toggle_scheduler)
         sr.addWidget(self._sched_btn)
         sched_layout.addLayout(sr)
+
+        self._retry_cb = QCheckBox("空值時自動重試")
+        self._retry_cb.setChecked(True)
+        self._retry_cb.toggled.connect(self._on_retry_cb_toggled)
+        sched_layout.addWidget(self._retry_cb)
+
+        retry_row = QHBoxLayout()
+        retry_row.addWidget(QLabel("重試間隔(秒):"))
+        self._retry_interval_spin = QDoubleSpinBox()
+        self._retry_interval_spin.setRange(0.5, 30.0)
+        self._retry_interval_spin.setSingleStep(0.5)
+        self._retry_interval_spin.setDecimals(1)
+        self._retry_interval_spin.setValue(1.0)
+        self._retry_interval_spin.setFixedWidth(60)
+        retry_row.addWidget(self._retry_interval_spin)
+        retry_row.addWidget(QLabel("最多:"))
+        self._max_retries_spin = QSpinBox()
+        self._max_retries_spin.setRange(1, 60)
+        self._max_retries_spin.setValue(10)
+        self._max_retries_spin.setFixedWidth(50)
+        retry_row.addWidget(self._max_retries_spin)
+        retry_row.addWidget(QLabel("次"))
+        retry_row.addStretch()
+        sched_layout.addLayout(retry_row)
+
         self._sched_lbl = QLabel("排程：停止")
         self._sched_lbl.setStyleSheet("color: gray;")
         sched_layout.addWidget(self._sched_lbl)
@@ -1084,11 +1118,39 @@ class FMCSApp(QMainWindow):
             self._pending_capture = False
             results = self._read_rois()
             self._show_results(results)
-            for i, data in results.items():
-                self._exporter.write_row(i + 1, data['name'], data['type'],
-                                         data['value'], data.get('angle'))
 
-        if self._scheduler.running:
+            has_empty = not results or any(
+                data['value'] is None or data['value'] == ''
+                for data in results.values()
+            )
+
+            if has_empty and self._retry_on_empty and self._retry_count < self._max_retries:
+                self._retry_count += 1
+                self._retry_pending = True
+                self._retry_at = time.monotonic() + self._retry_interval
+                self._sched_lbl.setText(
+                    f"排程：空值重試 ({self._retry_count}/{self._max_retries})…")
+                self._sched_lbl.setStyleSheet("color: #cc7700;")
+            else:
+                if has_empty and self._retry_on_empty:
+                    self._sched_lbl.setText(
+                        f"排程：重試 {self._max_retries} 次後仍為空值，略過本筆")
+                    self._sched_lbl.setStyleSheet("color: #cc0000;")
+                    self._skip_notice_until = time.monotonic() + 5.0
+                self._retry_count = 0
+                self._retry_pending = False
+                if not has_empty:
+                    for i, data in results.items():
+                        self._exporter.write_row(i + 1, data['name'], data['type'],
+                                                 data['value'], data.get('angle'))
+
+        if self._retry_pending and time.monotonic() >= self._retry_at:
+            self._retry_pending = False
+            self._pending_capture = True
+
+        if (self._scheduler.running and not self._retry_pending
+                and self._retry_count == 0
+                and time.monotonic() >= self._skip_notice_until):
             rem = self._scheduler.remaining()
             if rem is not None:
                 self._sched_lbl.setText(f"排程：運行中，下次記錄於 {int(rem)} 秒後")
@@ -1220,6 +1282,8 @@ class FMCSApp(QMainWindow):
                                      data['value'], data.get('angle'))
 
     def _on_scheduled_trigger(self):
+        self._retry_count = 0
+        self._retry_pending = False
         self._pending_capture = True
 
     # ------------------------------------------------------------------
@@ -1234,13 +1298,23 @@ class FMCSApp(QMainWindow):
             except (ValueError, AssertionError):
                 QMessageBox.critical(self, "錯誤", "請輸入有效的間隔秒數（≥1）")
                 return
+            self._retry_on_empty = self._retry_cb.isChecked()
+            self._retry_interval = self._retry_interval_spin.value()
+            self._max_retries = self._max_retries_spin.value()
             self._scheduler.start(interval)
             self._sched_btn.setText("停止排程")
         else:
             self._scheduler.stop()
+            self._retry_pending = False
+            self._retry_count = 0
             self._sched_btn.setText("開始排程")
             self._sched_lbl.setText("排程：停止")
             self._sched_lbl.setStyleSheet("color: gray;")
+
+    def _on_retry_cb_toggled(self, checked):
+        self._retry_interval_spin.setEnabled(checked)
+        self._max_retries_spin.setEnabled(checked)
+        self._save_config()
 
     # ------------------------------------------------------------------
     # CSV path
@@ -1278,6 +1352,12 @@ class FMCSApp(QMainWindow):
                                r['gauge_type'], r.get('name', ''))
             if self._rois.rois:
                 self._refresh_roi_list()
+            if retry := cfg.get('retry_params'):
+                v = retry.get('retry_on_empty', True)
+                self._retry_cb.setChecked(v)
+                self._retry_interval_spin.setValue(retry.get('retry_interval', 1.0))
+                self._max_retries_spin.setValue(retry.get('max_retries', 10))
+                self._on_retry_cb_toggled(v)
             if ocr := cfg.get('ocr_params'):
                 d = self._dig_reader
                 d.psm = ocr.get('psm', d.psm)
@@ -1304,11 +1384,17 @@ class FMCSApp(QMainWindow):
                 'invert_mode': d.invert_mode,
                 'min_w': d.min_w, 'min_h': d.min_h, 'scale': d.scale,
             }
+            retry_params = {
+                'retry_on_empty': self._retry_cb.isChecked(),
+                'retry_interval': self._retry_interval_spin.value(),
+                'max_retries': self._max_retries_spin.value(),
+            }
             with open(self._CONFIG_FILE, 'w', encoding='utf-8') as f:
                 json.dump({
                     'csv_path': self._exporter.filepath,
                     'rois': rois_data,
                     'ocr_params': ocr_params,
+                    'retry_params': retry_params,
                 }, f, ensure_ascii=False)
         except Exception:
             pass
