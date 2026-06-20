@@ -23,7 +23,7 @@ from PyQt5.QtWidgets import (
     QPushButton, QRadioButton, QButtonGroup, QListWidget, QTextEdit,
     QLineEdit, QGroupBox, QDialog, QFormLayout, QDialogButtonBox,
     QMessageBox, QFileDialog, QInputDialog, QAction, QSizePolicy,
-    QProgressBar,
+    QProgressBar, QSpinBox, QDoubleSpinBox, QComboBox,
 )
 from PyQt5.QtCore import Qt, QTimer, QRect, pyqtSignal
 from PyQt5.QtGui import QPixmap, QImage, QPainter, QPen, QColor, QFont, QIcon
@@ -243,28 +243,222 @@ class PointerGaugeReader:
 # ---------------------------------------------------------------------------
 
 class DigitalGaugeReader:
-    _CONFIG = '--oem 3 --psm 7 -c tessedit_char_whitelist=0123456789.-'
+    def __init__(self):
+        self.psm = 7                 # Tesseract PSM mode
+        self.clahe_clip = 3.0        # CLAHE clip limit (0 = 停用)
+        self.invert_mode = 'auto'    # 'auto' | 'always' | 'never'
+        self.thresh_mode = 'otsu'    # 'otsu' | 'adaptive' | 'manual'
+        self.thresh_val = 128        # manual threshold value
+        self.min_w = 300             # minimum width after scaling
+        self.min_h = 80              # minimum height after scaling
+        self.scale = 1.0             # extra scale multiplier
+
+    @property
+    def _config(self):
+        return f'--oem 3 --psm {self.psm} -c tessedit_char_whitelist=0123456789.-'
+
+    def preprocess(self, roi_bgr):
+        """Return preprocessed binary (uint8) image ready for OCR."""
+        gray = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2GRAY)
+        if self.clahe_clip > 0:
+            clahe = cv2.createCLAHE(clipLimit=self.clahe_clip, tileGridSize=(4, 4))
+            gray = clahe.apply(gray)
+        if self.thresh_mode == 'adaptive':
+            binary = cv2.adaptiveThreshold(gray, 255,
+                                           cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                                           cv2.THRESH_BINARY, 11, 2)
+        elif self.thresh_mode == 'manual':
+            _, binary = cv2.threshold(gray, self.thresh_val, 255, cv2.THRESH_BINARY)
+        else:  # otsu
+            _, binary = cv2.threshold(gray, 0, 255,
+                                      cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        if self.invert_mode == 'always':
+            binary = cv2.bitwise_not(binary)
+        elif self.invert_mode == 'auto' and binary.mean() < 127:
+            binary = cv2.bitwise_not(binary)
+        bh, bw = binary.shape
+        s = max(self.scale, self.min_w / bw, self.min_h / bh)
+        if abs(s - 1.0) > 0.01:
+            binary = cv2.resize(binary,
+                                (max(1, int(bw * s)), max(1, int(bh * s))),
+                                interpolation=cv2.INTER_CUBIC)
+        binary = cv2.copyMakeBorder(binary, 10, 10, 10, 10,
+                                    cv2.BORDER_CONSTANT, value=255)
+        return binary
 
     def read(self, roi_bgr):
         """Return digit string or None."""
         try:
-            gray = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2GRAY)
-            clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-            enhanced = clahe.apply(gray)
-            _, binary = cv2.threshold(enhanced, 0, 255,
-                                      cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-            bh, bw = binary.shape
-            if bw < 100 or bh < 40:
-                scale = max(100 / bw, 40 / bh)
-                binary = cv2.resize(binary, None, fx=scale, fy=scale,
-                                    interpolation=cv2.INTER_CUBIC)
+            binary = self.preprocess(roi_bgr)
             pil = Image.fromarray(binary)
-            text = pytesseract.image_to_string(
-                pil, config=self._CONFIG).strip()
+            text = pytesseract.image_to_string(pil, config=self._config).strip()
             nums = re.findall(r'-?\d+\.?\d*', text)
             return nums[0] if nums else None
         except Exception:
             return None
+
+
+# ---------------------------------------------------------------------------
+# Digital OCR settings dialog
+# ---------------------------------------------------------------------------
+
+class DigitalOCRSettingsDialog(QDialog):
+    def __init__(self, reader, get_preview_crop, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("碼表 OCR 參數設定")
+        self._reader = reader
+        self._get_preview_crop = get_preview_crop
+        self._build()
+        self._load()
+
+    def _build(self):
+        layout = QFormLayout(self)
+        layout.setLabelAlignment(Qt.AlignRight)
+
+        self._psm_cb = QComboBox()
+        for label, val in [
+            ('6 — 統一文字區塊', 6),
+            ('7 — 單行文字 (預設)', 7),
+            ('8 — 單個詞語', 8),
+            ('13 — 原始單行', 13),
+        ]:
+            self._psm_cb.addItem(label, val)
+        layout.addRow("PSM 模式:", self._psm_cb)
+
+        self._thresh_cb = QComboBox()
+        for label, val in [
+            ('Otsu 自動', 'otsu'),
+            ('自適應高斯', 'adaptive'),
+            ('手動門檻', 'manual'),
+        ]:
+            self._thresh_cb.addItem(label, val)
+        self._thresh_cb.currentIndexChanged.connect(self._update_thresh_state)
+        layout.addRow("二值化方式:", self._thresh_cb)
+
+        self._thresh_spin = QSpinBox()
+        self._thresh_spin.setRange(0, 255)
+        layout.addRow("手動門檻值 (0–255):", self._thresh_spin)
+
+        self._clahe_spin = QDoubleSpinBox()
+        self._clahe_spin.setRange(0.0, 10.0)
+        self._clahe_spin.setSingleStep(0.5)
+        self._clahe_spin.setDecimals(1)
+        self._clahe_spin.setSpecialValueText("0.0 (停用)")
+        layout.addRow("CLAHE 強度:", self._clahe_spin)
+
+        self._invert_cb = QComboBox()
+        for label, val in [
+            ('自動判斷 (依背景亮度)', 'auto'),
+            ('強制反轉 (亮字暗底)', 'always'),
+            ('不反轉 (暗字亮底)', 'never'),
+        ]:
+            self._invert_cb.addItem(label, val)
+        layout.addRow("反轉模式:", self._invert_cb)
+
+        self._minw_spin = QSpinBox()
+        self._minw_spin.setRange(50, 2000)
+        layout.addRow("最小寬度 (px):", self._minw_spin)
+
+        self._minh_spin = QSpinBox()
+        self._minh_spin.setRange(20, 500)
+        layout.addRow("最小高度 (px):", self._minh_spin)
+
+        self._scale_spin = QDoubleSpinBox()
+        self._scale_spin.setRange(0.5, 5.0)
+        self._scale_spin.setSingleStep(0.5)
+        self._scale_spin.setDecimals(1)
+        layout.addRow("額外縮放倍率:", self._scale_spin)
+
+        preview_btn = QPushButton("預覽處理影像 + OCR 結果")
+        preview_btn.clicked.connect(self._preview)
+        layout.addRow("", preview_btn)
+
+        btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        btns.accepted.connect(self._accept)
+        btns.rejected.connect(self.reject)
+        layout.addRow(btns)
+
+        self._update_thresh_state()
+
+    def _update_thresh_state(self):
+        self._thresh_spin.setEnabled(
+            self._thresh_cb.currentData() == 'manual')
+
+    def _load(self):
+        r = self._reader
+        for i in range(self._psm_cb.count()):
+            if self._psm_cb.itemData(i) == r.psm:
+                self._psm_cb.setCurrentIndex(i)
+                break
+        for i in range(self._thresh_cb.count()):
+            if self._thresh_cb.itemData(i) == r.thresh_mode:
+                self._thresh_cb.setCurrentIndex(i)
+                break
+        self._thresh_spin.setValue(r.thresh_val)
+        self._clahe_spin.setValue(r.clahe_clip)
+        for i in range(self._invert_cb.count()):
+            if self._invert_cb.itemData(i) == r.invert_mode:
+                self._invert_cb.setCurrentIndex(i)
+                break
+        self._minw_spin.setValue(r.min_w)
+        self._minh_spin.setValue(r.min_h)
+        self._scale_spin.setValue(r.scale)
+        self._update_thresh_state()
+
+    def _apply(self):
+        r = self._reader
+        r.psm = self._psm_cb.currentData()
+        r.thresh_mode = self._thresh_cb.currentData()
+        r.thresh_val = self._thresh_spin.value()
+        r.clahe_clip = self._clahe_spin.value()
+        r.invert_mode = self._invert_cb.currentData()
+        r.min_w = self._minw_spin.value()
+        r.min_h = self._minh_spin.value()
+        r.scale = self._scale_spin.value()
+
+    def _preview(self):
+        crop = self._get_preview_crop()
+        if crop is None:
+            QMessageBox.information(self, "預覽",
+                                    "請先框選碼表 ROI，並確認串流中有畫面")
+            return
+        self._apply()
+        binary = self._reader.preprocess(crop)
+        h, w = binary.shape
+        qimg = QImage(binary.data, w, h, w, QImage.Format_Grayscale8)
+        pix = QPixmap.fromImage(qimg).scaledToWidth(
+            min(600, w), Qt.SmoothTransformation)
+        try:
+            pil = Image.fromarray(binary)
+            raw_text = pytesseract.image_to_string(
+                pil, config=self._reader._config).strip()
+            nums = re.findall(r'-?\d+\.?\d*', raw_text)
+            result = nums[0] if nums else '（未辨識到數字）'
+        except Exception as e:
+            raw_text, result = '', str(e)
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("預覽：Tesseract 輸入影像")
+        vl = QVBoxLayout(dlg)
+        img_lbl = QLabel()
+        img_lbl.setPixmap(pix)
+        vl.addWidget(img_lbl)
+        vl.addWidget(QLabel(f"OCR 原始: {raw_text!r}"))
+        vl.addWidget(QLabel(f"辨識結果: {result}"))
+        dlg.exec_()
+
+    def _accept(self):
+        self._apply()
+        self.accept()
+
+    def to_dict(self):
+        r = self._reader
+        return {
+            'psm': r.psm, 'thresh_mode': r.thresh_mode,
+            'thresh_val': r.thresh_val, 'clahe_clip': r.clahe_clip,
+            'invert_mode': r.invert_mode,
+            'min_w': r.min_w, 'min_h': r.min_h, 'scale': r.scale,
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -766,6 +960,10 @@ class FMCSApp(QMainWindow):
         calib_btn.clicked.connect(self._calibrate)
         roi_layout.addWidget(calib_btn)
 
+        ocr_btn = QPushButton("碼表 OCR 設定…")
+        ocr_btn.clicked.connect(self._open_ocr_settings)
+        roi_layout.addWidget(ocr_btn)
+
         self._roi_lb = QListWidget()
         self._roi_lb.setMaximumHeight(100)
         roi_layout.addWidget(self._roi_lb)
@@ -953,6 +1151,23 @@ class FMCSApp(QMainWindow):
     def _calibrate(self):
         CalibrationDialog(self, self._ptr_reader).exec_()
 
+    def _get_ocr_preview_crop(self):
+        if self._current_frame is None:
+            return None
+        for x, y, w, h, gtype, _ in self._rois.rois:
+            if gtype == 'digital':
+                crop = self._current_frame[max(0, y):max(0, y) + h,
+                                           max(0, x):max(0, x) + w]
+                if crop.size > 0:
+                    return crop
+        return None
+
+    def _open_ocr_settings(self):
+        dlg = DigitalOCRSettingsDialog(
+            self._dig_reader, self._get_ocr_preview_crop, self)
+        if dlg.exec_() == QDialog.Accepted:
+            self._save_config()
+
     # ------------------------------------------------------------------
     # Recognition
     # ------------------------------------------------------------------
@@ -1060,6 +1275,16 @@ class FMCSApp(QMainWindow):
                                r['gauge_type'], r.get('name', ''))
             if self._rois.rois:
                 self._refresh_roi_list()
+            if ocr := cfg.get('ocr_params'):
+                d = self._dig_reader
+                d.psm = ocr.get('psm', d.psm)
+                d.thresh_mode = ocr.get('thresh_mode', d.thresh_mode)
+                d.thresh_val = ocr.get('thresh_val', d.thresh_val)
+                d.clahe_clip = ocr.get('clahe_clip', d.clahe_clip)
+                d.invert_mode = ocr.get('invert_mode', d.invert_mode)
+                d.min_w = ocr.get('min_w', d.min_w)
+                d.min_h = ocr.get('min_h', d.min_h)
+                d.scale = ocr.get('scale', d.scale)
         except Exception:
             pass
 
@@ -1069,9 +1294,19 @@ class FMCSApp(QMainWindow):
                 {'x': x, 'y': y, 'w': w, 'h': h, 'gauge_type': gt, 'name': name}
                 for x, y, w, h, gt, name in self._rois.rois
             ]
+            d = self._dig_reader
+            ocr_params = {
+                'psm': d.psm, 'thresh_mode': d.thresh_mode,
+                'thresh_val': d.thresh_val, 'clahe_clip': d.clahe_clip,
+                'invert_mode': d.invert_mode,
+                'min_w': d.min_w, 'min_h': d.min_h, 'scale': d.scale,
+            }
             with open(self._CONFIG_FILE, 'w', encoding='utf-8') as f:
-                json.dump({'csv_path': self._exporter.filepath, 'rois': rois_data},
-                          f, ensure_ascii=False)
+                json.dump({
+                    'csv_path': self._exporter.filepath,
+                    'rois': rois_data,
+                    'ocr_params': ocr_params,
+                }, f, ensure_ascii=False)
         except Exception:
             pass
 
