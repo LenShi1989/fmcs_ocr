@@ -46,7 +46,7 @@ class RotaryFlowMeterDisplay(QWidget):
     # ------------------------------------------------------------------
 
     def _build_ui(self):
-        self.setStyleSheet("background-color: #1c1c1e;")
+        self.setStyleSheet("background-color: #ffffff;")
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 16, 16, 16)
@@ -56,30 +56,30 @@ class RotaryFlowMeterDisplay(QWidget):
         title = QLabel("旋轉式流量計")
         title.setAlignment(Qt.AlignCenter)
         title.setFont(QFont("Microsoft YaHei", 12, QFont.Bold))
-        title.setStyleSheet("color: #8ecae6;")
+        title.setStyleSheet("color: #000000;")
         root.addWidget(title)
 
         # 分隔線
         line = QFrame()
         line.setFrameShape(QFrame.HLine)
-        line.setStyleSheet("color: #444;")
+        line.setStyleSheet("color: #aaa;")
         root.addWidget(line)
 
         # 瞬時流量
         rate_box = QGroupBox("瞬時流量")
         rate_box.setStyleSheet(
-            "QGroupBox { color: #aaa; border: 1px solid #444; border-radius: 4px; margin-top: 6px; padding-top: 6px; }"
+            "QGroupBox { color: #000000; border: 1px solid #aaa; border-radius: 4px; margin-top: 6px; padding-top: 6px; }"
             "QGroupBox::title { subcontrol-origin: margin; left: 8px; }"
         )
         rate_layout = QHBoxLayout(rate_box)
         self._rate_lbl = QLabel("0.00")
         self._rate_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self._rate_lbl.setFont(QFont("Consolas", 36, QFont.Bold))
-        self._rate_lbl.setStyleSheet("color: #00ff88; letter-spacing: 3px;")
+        self._rate_lbl.setStyleSheet("color: #000000; letter-spacing: 3px;")
         self._rate_lbl.setMinimumWidth(220)
         unit_lbl = QLabel("L/min")
         unit_lbl.setFont(QFont("Microsoft YaHei", 12))
-        unit_lbl.setStyleSheet("color: #aaa;")
+        unit_lbl.setStyleSheet("color: #000000;")
         unit_lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         rate_layout.addWidget(self._rate_lbl)
         rate_layout.addWidget(unit_lbl)
@@ -88,18 +88,18 @@ class RotaryFlowMeterDisplay(QWidget):
         # 累積流量
         vol_box = QGroupBox("累積流量")
         vol_box.setStyleSheet(
-            "QGroupBox { color: #aaa; border: 1px solid #444; border-radius: 4px; margin-top: 6px; padding-top: 6px; }"
+            "QGroupBox { color: #000000; border: 1px solid #aaa; border-radius: 4px; margin-top: 6px; padding-top: 6px; }"
             "QGroupBox::title { subcontrol-origin: margin; left: 8px; }"
         )
         vol_layout = QHBoxLayout(vol_box)
         self._vol_lbl = QLabel("00000.00")
         self._vol_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self._vol_lbl.setFont(QFont("Consolas", 32, QFont.Bold))
-        self._vol_lbl.setStyleSheet("color: #ffd166; letter-spacing: 2px;")
+        self._vol_lbl.setStyleSheet("color: #000000; letter-spacing: 2px;")
         self._vol_lbl.setMinimumWidth(220)
         unit_lbl2 = QLabel("L")
         unit_lbl2.setFont(QFont("Microsoft YaHei", 12))
-        unit_lbl2.setStyleSheet("color: #aaa;")
+        unit_lbl2.setStyleSheet("color: #000000;")
         unit_lbl2.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         vol_layout.addWidget(self._vol_lbl)
         vol_layout.addWidget(unit_lbl2)
@@ -109,10 +109,10 @@ class RotaryFlowMeterDisplay(QWidget):
         status_row = QHBoxLayout()
         self._status_dot = QLabel("●")
         self._status_dot.setFont(QFont("Arial", 14))
-        self._status_dot.setStyleSheet("color: #555;")
+        self._status_dot.setStyleSheet("color: #aaa;")
         self._status_lbl = QLabel("停止")
         self._status_lbl.setFont(QFont("Microsoft YaHei", 10))
-        self._status_lbl.setStyleSheet("color: #888;")
+        self._status_lbl.setStyleSheet("color: #555;")
         status_row.addWidget(self._status_dot)
         status_row.addWidget(self._status_lbl)
         status_row.addStretch()
@@ -126,9 +126,9 @@ class RotaryFlowMeterDisplay(QWidget):
         self._toggle_btn.setFixedHeight(44)
         self._toggle_btn.setFont(QFont("Microsoft YaHei", 12, QFont.Bold))
         self._toggle_btn.setStyleSheet(
-            "QPushButton { background-color: #2d6a4f; color: white; border-radius: 6px; }"
-            "QPushButton:hover { background-color: #40916c; }"
-            "QPushButton:pressed { background-color: #1b4332; }"
+            "QPushButton { background-color: #e0e0e0; color: #000000; border: 1px solid #aaa; border-radius: 6px; }"
+            "QPushButton:hover { background-color: #c8c8c8; }"
+            "QPushButton:pressed { background-color: #b0b0b0; }"
         )
         self._toggle_btn.clicked.connect(self._toggle)
 
@@ -137,9 +137,9 @@ class RotaryFlowMeterDisplay(QWidget):
         self._reset_btn.setFixedWidth(90)
         self._reset_btn.setFont(QFont("Microsoft YaHei", 12, QFont.Bold))
         self._reset_btn.setStyleSheet(
-            "QPushButton { background-color: #3a3a3c; color: #ccc; border-radius: 6px; }"
-            "QPushButton:hover { background-color: #555; }"
-            "QPushButton:pressed { background-color: #222; }"
+            "QPushButton { background-color: #e0e0e0; color: #000000; border: 1px solid #aaa; border-radius: 6px; }"
+            "QPushButton:hover { background-color: #c8c8c8; }"
+            "QPushButton:pressed { background-color: #b0b0b0; }"
         )
         self._reset_btn.clicked.connect(self._reset)
 
@@ -161,13 +161,13 @@ class RotaryFlowMeterDisplay(QWidget):
         self._running = True
         self._toggle_btn.setText("停止")
         self._toggle_btn.setStyleSheet(
-            "QPushButton { background-color: #9d0208; color: white; border-radius: 6px; }"
-            "QPushButton:hover { background-color: #e85d04; }"
-            "QPushButton:pressed { background-color: #6a040f; }"
+            "QPushButton { background-color: #e0e0e0; color: #000000; border: 1px solid #aaa; border-radius: 6px; }"
+            "QPushButton:hover { background-color: #c8c8c8; }"
+            "QPushButton:pressed { background-color: #b0b0b0; }"
         )
-        self._status_dot.setStyleSheet("color: #00ff88;")
+        self._status_dot.setStyleSheet("color: #000000;")
         self._status_lbl.setText("運行中")
-        self._status_lbl.setStyleSheet("color: #00ff88;")
+        self._status_lbl.setStyleSheet("color: #000000;")
 
         self._accum_thread = threading.Thread(
             target=self._accumulate_loop, daemon=True)
@@ -177,13 +177,13 @@ class RotaryFlowMeterDisplay(QWidget):
         self._running = False
         self._toggle_btn.setText("啟動")
         self._toggle_btn.setStyleSheet(
-            "QPushButton { background-color: #2d6a4f; color: white; border-radius: 6px; }"
-            "QPushButton:hover { background-color: #40916c; }"
-            "QPushButton:pressed { background-color: #1b4332; }"
+            "QPushButton { background-color: #e0e0e0; color: #000000; border: 1px solid #aaa; border-radius: 6px; }"
+            "QPushButton:hover { background-color: #c8c8c8; }"
+            "QPushButton:pressed { background-color: #b0b0b0; }"
         )
-        self._status_dot.setStyleSheet("color: #555;")
+        self._status_dot.setStyleSheet("color: #aaa;")
         self._status_lbl.setText("停止")
-        self._status_lbl.setStyleSheet("color: #888;")
+        self._status_lbl.setStyleSheet("color: #555;")
         with self._lock:
             self._flow_rate = 0.0
 
