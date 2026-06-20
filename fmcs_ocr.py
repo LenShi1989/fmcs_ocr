@@ -293,8 +293,11 @@ class DigitalGaugeReader:
             pil = Image.fromarray(binary)
             text = pytesseract.image_to_string(pil, config=self._config).strip()
             nums = re.findall(r'-?\d+\.?\d*', text)
-            return nums[0] if nums else None
-        except Exception:
+            result = nums[0] if nums else None
+            print(f"[OCR] raw={text!r}  nums={nums}  result={result}")
+            return result
+        except Exception as e:
+            print(f"[OCR] error: {e}")
             return None
 
 

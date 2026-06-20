@@ -60,6 +60,8 @@ gui使用pyqt5
 - 可選擇儲存路徑
   - 紀錄儲存路徑下次所有csv都存放到此位置
 
+將Tesseract OCR辨識結果print出來
+
 # Mock
 
 ## Code_table.py
