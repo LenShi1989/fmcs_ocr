@@ -118,7 +118,10 @@ class RotaryFlowMeterDisplay(QWidget):
         status_row.addStretch()
         root.addLayout(status_row)
 
-        # 啟動 / 停止按鈕
+        # 控制按鈕列：啟動/停止 + 歸零
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+
         self._toggle_btn = QPushButton("啟動")
         self._toggle_btn.setFixedHeight(44)
         self._toggle_btn.setFont(QFont("Microsoft YaHei", 12, QFont.Bold))
@@ -128,7 +131,21 @@ class RotaryFlowMeterDisplay(QWidget):
             "QPushButton:pressed { background-color: #1b4332; }"
         )
         self._toggle_btn.clicked.connect(self._toggle)
-        root.addWidget(self._toggle_btn)
+
+        self._reset_btn = QPushButton("歸零")
+        self._reset_btn.setFixedHeight(44)
+        self._reset_btn.setFixedWidth(90)
+        self._reset_btn.setFont(QFont("Microsoft YaHei", 12, QFont.Bold))
+        self._reset_btn.setStyleSheet(
+            "QPushButton { background-color: #3a3a3c; color: #ccc; border-radius: 6px; }"
+            "QPushButton:hover { background-color: #555; }"
+            "QPushButton:pressed { background-color: #222; }"
+        )
+        self._reset_btn.clicked.connect(self._reset)
+
+        btn_row.addWidget(self._toggle_btn)
+        btn_row.addWidget(self._reset_btn)
+        root.addLayout(btn_row)
 
     # ------------------------------------------------------------------
     # Logic
@@ -191,6 +208,10 @@ class RotaryFlowMeterDisplay(QWidget):
                 self._total_volume += instant * tick / 60.0
 
             time.sleep(tick)
+
+    def _reset(self):
+        with self._lock:
+            self._total_volume = 0.0
 
     def _refresh_display(self):
         with self._lock:
