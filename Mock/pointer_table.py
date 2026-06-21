@@ -285,7 +285,9 @@ class PointerFlowMeterDisplay(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("指針式流量計 模擬器")
-        self.setFixedSize(470, 530)
+        # self.setFixedSize(470, 530)
+        # todo
+        self.setFixedSize(710, 550)
 
         self._running = False
         self._flow_rate = 0.0
@@ -340,18 +342,27 @@ class PointerFlowMeterDisplay(QWidget):
         dial_group.setStyleSheet(_box_style)
         dial_layout = QVBoxLayout(dial_group)
         dial_layout.setContentsMargins(4, 4, 4, 4)
+        # todo
+        # dial_layout.setContentsMargins(60, 4, 60, 4)
         self._totalizer = TotalizerDial()
         dial_layout.addWidget(self._totalizer, alignment=Qt.AlignCenter)
         top_row.addWidget(dial_group)
 
         root.addLayout(top_row)
+        # todo
+        root.addSpacing(15)  # 加入空白px
         root.addWidget(self._hline())
+
+        # todo
+        root.addSpacing(15)  # 加入空白px
 
         # ── 下排：累積流量 ────────────────────────────────────────────
         vol_box = QGroupBox("累積流量")
         vol_box.setStyleSheet(_box_style)
         vol_layout = QHBoxLayout(vol_box)
         vol_layout.setContentsMargins(8, 4, 8, 4)
+        # todo
+        # vol_layout.setContentsMargins(8, 30, 8, 30)
         self._vol_lbl = QLabel("00000.00")
         self._vol_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self._vol_lbl.setFont(QFont("Consolas", 28, QFont.Bold))
@@ -487,8 +498,8 @@ def main():
     app = QApplication(sys.argv)
     app.setFont(QFont("Microsoft YaHei", 9))
     win = PointerFlowMeterDisplay()
+    # win.resize(800, 755)
     win.show()
-    win.resize(460, 755)
     sys.exit(app.exec_())
 
 
