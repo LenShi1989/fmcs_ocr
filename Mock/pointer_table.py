@@ -2,7 +2,8 @@
 # -*- coding: utf-8 -*-
 """
 模擬指針式流量計 (Pointer/Analog Flow Meter)
-顯示圓形指針錶盤與累積流量，提供啟動/停止/歸零三個獨立開關供 OCR 系統測試。
+顯示圓形指針錶盤、旋轉錶頭（1圈=10公升）與累積流量，
+提供啟動/停止/歸零三個獨立開關供 OCR 系統測試。
 """
 
 import sys
@@ -159,6 +160,105 @@ class GaugeWidget(QWidget):
 
 
 # ──────────────────────────────────────────────────────────────────────────────
+# 旋轉錶頭（1 圈 = 10 公升）
+# ──────────────────────────────────────────────────────────────────────────────
+
+class TotalizerDial(QWidget):
+    """
+    小型旋轉子錶盤。指針從 12 點鐘方向順時針旋轉；
+    轉滿一圈代表累積 10 公升，刻度 0–10 L。
+    """
+
+    LITERS_PER_REV = 10.0
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._volume = 0.0       # 累積公升（由外部 set_volume 更新）
+        self.setFixedSize(160, 180)
+
+    def set_volume(self, volume: float):
+        self._volume = max(0.0, volume)
+        self.update()
+
+    def reset(self):
+        self._volume = 0.0
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+
+        w, h = self.width(), self.height()
+        dial_size = min(w, h - 24)        # 預留底部文字空間
+        cx = w / 2
+        cy = dial_size / 2 + 4
+        r  = dial_size / 2 - 8
+
+        # ── 錶盤底面 ────────────────────────────────────────────────
+        p.setPen(QPen(QColor(160, 160, 160), 1.5))
+        p.setBrush(QBrush(QColor(248, 248, 248)))
+        p.drawEllipse(QRectF(cx - r, cy - r, 2*r, 2*r))
+
+        # ── 刻度（0–9，每格 1 L；0 與 10 同位置在 12 點鐘）──────
+        for val in range(10):
+            # 12 點鐘 = 90°（數學角），順時針 → 角度遞減
+            angle_rad = math.radians(90 - val / self.LITERS_PER_REV * 360)
+            cos_a, sin_a = math.cos(angle_rad), math.sin(angle_rad)
+
+            if val % 5 == 0:          # 主刻度（0、5）
+                r_inner, pen_w = r - 18, 2.0
+                lr = r - 28
+                lx, ly = cx + lr * cos_a, cy - lr * sin_a
+                p.setFont(QFont("Arial", 8, QFont.Bold))
+                p.setPen(QPen(QColor(30, 30, 30), 1))
+                p.drawText(QRectF(lx - 10, ly - 9, 20, 18), Qt.AlignCenter, str(val))
+            else:                      # 次刻度
+                r_inner, pen_w = r - 12, 1.0
+
+            r_outer = r - 4
+            p.setPen(QPen(QColor(80, 80, 80), pen_w))
+            p.drawLine(
+                QPointF(cx + r_inner * cos_a, cy - r_inner * sin_a),
+                QPointF(cx + r_outer * cos_a, cy - r_outer * sin_a),
+            )
+
+        # ── 指針（順時針，0 在頂）───────────────────────────────────
+        frac = (self._volume % self.LITERS_PER_REV) / self.LITERS_PER_REV
+        needle_rad = math.radians(90 - frac * 360)
+        cos_n, sin_n = math.cos(needle_rad), math.sin(needle_rad)
+
+        needle_len = r - 14
+        tip  = QPointF(cx + needle_len * cos_n, cy - needle_len * sin_n)
+        tail = QPointF(cx - 12 * cos_n,          cy + 12 * sin_n)
+
+        bw = 3
+        cos_p = math.cos(needle_rad + math.pi / 2)
+        sin_p = math.sin(needle_rad + math.pi / 2)
+        b1 = QPointF(cx + bw * cos_p, cy - bw * sin_p)
+        b2 = QPointF(cx - bw * cos_p, cy + bw * sin_p)
+
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(QColor(180, 0, 0)))
+        p.drawPolygon(QPolygonF([tip, b1, tail, b2]))
+
+        # ── 中心蓋帽 ────────────────────────────────────────────────
+        cap_r = 6
+        p.setPen(QPen(QColor(120, 120, 120), 1))
+        p.setBrush(QBrush(QColor(200, 200, 200)))
+        p.drawEllipse(QRectF(cx - cap_r, cy - cap_r, 2*cap_r, 2*cap_r))
+
+        # ── 底部說明與圈數 ──────────────────────────────────────────
+        revs = int(self._volume / self.LITERS_PER_REV)
+        p.setFont(QFont("Arial", 7))
+        p.setPen(QPen(QColor(80, 80, 80), 1))
+        p.drawText(
+            QRectF(0, cy + r + 6, w, 16),
+            Qt.AlignCenter,
+            f"×{self.LITERS_PER_REV:.0f}L/圈   已轉 {revs} 圈",
+        )
+
+
+# ──────────────────────────────────────────────────────────────────────────────
 # 主視窗
 # ──────────────────────────────────────────────────────────────────────────────
 
@@ -180,7 +280,7 @@ class PointerFlowMeterDisplay(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("指針式流量計 模擬器")
-        self.setFixedSize(400, 560)
+        self.setFixedSize(420, 680)
 
         self._running      = False
         self._flow_rate    = 0.0
@@ -217,7 +317,24 @@ class PointerFlowMeterDisplay(QWidget):
 
         root.addWidget(self._hline())
 
-        # 累積流量
+        # 旋轉錶頭 + 累積流量（橫排）
+        mid_row = QHBoxLayout()
+        mid_row.setSpacing(12)
+
+        # 左：旋轉子錶頭
+        dial_group = QGroupBox("旋轉錶頭 (10L/圈)")
+        dial_group.setStyleSheet(
+            "QGroupBox { color: #000000; border: 1px solid #aaa; border-radius: 4px;"
+            "            margin-top: 6px; padding-top: 6px; }"
+            "QGroupBox::title { subcontrol-origin: margin; left: 8px; }"
+        )
+        dial_layout = QVBoxLayout(dial_group)
+        dial_layout.setContentsMargins(4, 4, 4, 4)
+        self._totalizer = TotalizerDial()
+        dial_layout.addWidget(self._totalizer, alignment=Qt.AlignCenter)
+        mid_row.addWidget(dial_group)
+
+        # 右：累積流量
         vol_box = QGroupBox("累積流量")
         vol_box.setStyleSheet(
             "QGroupBox { color: #000000; border: 1px solid #aaa; border-radius: 4px;"
@@ -235,7 +352,8 @@ class PointerFlowMeterDisplay(QWidget):
         unit_lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         vol_layout.addWidget(self._vol_lbl)
         vol_layout.addWidget(unit_lbl)
-        root.addWidget(vol_box)
+        mid_row.addWidget(vol_box)
+        root.addLayout(mid_row)
 
         # 狀態列
         status_row = QHBoxLayout()
@@ -316,9 +434,10 @@ class PointerFlowMeterDisplay(QWidget):
             self._flow_rate = 0.0
 
     def _reset(self):
-        """歸零：累積流量清零；若已停止也把指針歸到 0。"""
+        """歸零：累積流量清零；若已停止也把主錶與旋轉錶頭歸到 0。"""
         with self._lock:
             self._total_volume = 0.0
+        self._totalizer.reset()
         if not self._running:
             self._gauge.reset()
 
@@ -346,6 +465,7 @@ class PointerFlowMeterDisplay(QWidget):
 
         self._gauge.set_target(rate)
         self._gauge.smooth_step()
+        self._totalizer.set_volume(volume)
         self._vol_lbl.setText(f"{volume:08.2f}")
 
 
