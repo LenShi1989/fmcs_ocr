@@ -32,13 +32,13 @@ class GaugeWidget(QWidget):
 
     # 色區邊界 (L/min)
     YELLOW_START = 30.0
-    RED_START    = 40.0
+    RED_START = 40.0
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._display = 0.0   # 目前渲染值（平滑插值結果）
-        self._target  = 0.0   # 目標值（來自流量執行緒）
-        self.setMinimumSize(300, 300)
+        self._target = 0.0   # 目標值（來自流量執行緒）
+        self.setFixedSize(240, 240)
 
     # ── 外部介面 ──────────────────────────────────────────────────
 
@@ -52,7 +52,7 @@ class GaugeWidget(QWidget):
 
     def reset(self):
         self._display = 0.0
-        self._target  = 0.0
+        self._target = 0.0
         self.update()
 
     # ── 繪製 ─────────────────────────────────────────────────────
@@ -61,10 +61,10 @@ class GaugeWidget(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
 
-        w, h  = self.width(), self.height()
-        size  = min(w, h)
+        w, h = self.width(), self.height()
+        size = min(w, h)
         cx, cy = w / 2, h / 2
-        r     = size / 2 - 12          # 錶盤半徑
+        r = size / 2 - 12          # 錶盤半徑
 
         # ── 錶盤底面 ─────────────────────────────────────────────
         p.setPen(QPen(QColor(160, 160, 160), 2))
@@ -106,7 +106,8 @@ class GaugeWidget(QWidget):
                 lx, ly = cx + lr * cos_a, cy - lr * sin_a
                 p.setFont(QFont("Arial", 8, QFont.Bold))
                 p.setPen(QPen(QColor(40, 40, 40), 1))
-                p.drawText(QRectF(lx - 14, ly - 10, 28, 20), Qt.AlignCenter, str(val))
+                p.drawText(QRectF(lx - 14, ly - 10, 28, 20),
+                           Qt.AlignCenter, str(val))
             elif val % 5 == 0:
                 r_inner, pen_w = r - 21, 1.5
             else:
@@ -122,10 +123,12 @@ class GaugeWidget(QWidget):
         # ── 單位文字 ──────────────────────────────────────────────
         p.setFont(QFont("Arial", 9))
         p.setPen(QPen(QColor(80, 80, 80), 1))
-        p.drawText(QRectF(cx - 40, cy + r * 0.30, 80, 20), Qt.AlignCenter, "L/min")
+        p.drawText(QRectF(cx - 40, cy + r * 0.30, 80, 20),
+                   Qt.AlignCenter, "L/min")
 
         # ── 指針 ──────────────────────────────────────────────────
-        needle_angle_rad = math.radians(225 - self._display / self.MAX_FLOW * 270)
+        needle_angle_rad = math.radians(
+            225 - self._display / self.MAX_FLOW * 270)
         cos_n = math.cos(needle_angle_rad)
         sin_n = math.sin(needle_angle_rad)
 
@@ -135,7 +138,8 @@ class GaugeWidget(QWidget):
         tail = QPointF(cx - tail_len * cos_n, cy + tail_len * sin_n)
 
         base_w = 4
-        cos_p, sin_p = math.cos(needle_angle_rad + math.pi/2), math.sin(needle_angle_rad + math.pi/2)
+        cos_p, sin_p = math.cos(
+            needle_angle_rad + math.pi/2), math.sin(needle_angle_rad + math.pi/2)
         b1 = QPointF(cx + base_w * cos_p, cy - base_w * sin_p)
         b2 = QPointF(cx - base_w * cos_p, cy + base_w * sin_p)
 
@@ -192,7 +196,7 @@ class TotalizerDial(QWidget):
         dial_size = min(w, h - 24)        # 預留底部文字空間
         cx = w / 2
         cy = dial_size / 2 + 4
-        r  = dial_size / 2 - 8
+        r = dial_size / 2 - 8
 
         # ── 錶盤底面 ────────────────────────────────────────────────
         p.setPen(QPen(QColor(160, 160, 160), 1.5))
@@ -211,7 +215,8 @@ class TotalizerDial(QWidget):
                 lx, ly = cx + lr * cos_a, cy - lr * sin_a
                 p.setFont(QFont("Arial", 8, QFont.Bold))
                 p.setPen(QPen(QColor(30, 30, 30), 1))
-                p.drawText(QRectF(lx - 10, ly - 9, 20, 18), Qt.AlignCenter, str(val))
+                p.drawText(QRectF(lx - 10, ly - 9, 20, 18),
+                           Qt.AlignCenter, str(val))
             else:                      # 次刻度
                 r_inner, pen_w = r - 12, 1.0
 
@@ -228,7 +233,7 @@ class TotalizerDial(QWidget):
         cos_n, sin_n = math.cos(needle_rad), math.sin(needle_rad)
 
         needle_len = r - 14
-        tip  = QPointF(cx + needle_len * cos_n, cy - needle_len * sin_n)
+        tip = QPointF(cx + needle_len * cos_n, cy - needle_len * sin_n)
         tail = QPointF(cx - 12 * cos_n,          cy + 12 * sin_n)
 
         bw = 3
@@ -267,7 +272,7 @@ class PointerFlowMeterDisplay(QWidget):
 
     FLOW_RATE_MIN = 8.5
     FLOW_RATE_MAX = 35.0
-    REFRESH_MS    = 50      # 20 fps，足夠平滑的指針動畫
+    REFRESH_MS = 50      # 20 fps，足夠平滑的指針動畫
 
     _BTN_STYLE = (
         "QPushButton {{ background-color: {bg}; color: #000000; "
@@ -280,12 +285,12 @@ class PointerFlowMeterDisplay(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("指針式流量計 模擬器")
-        self.setFixedSize(420, 680)
+        self.setFixedSize(470, 530)
 
-        self._running      = False
-        self._flow_rate    = 0.0
+        self._running = False
+        self._flow_rate = 0.0
         self._total_volume = 0.0
-        self._lock         = threading.Lock()
+        self._lock = threading.Lock()
         self._accum_thread = None
 
         self._build_ui()
@@ -299,8 +304,14 @@ class PointerFlowMeterDisplay(QWidget):
     def _build_ui(self):
         self.setStyleSheet("background-color: #ffffff;")
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 14, 16, 14)
-        root.setSpacing(10)
+        root.setContentsMargins(14, 12, 14, 12)
+        root.setSpacing(8)
+
+        _box_style = (
+            "QGroupBox { color: #000000; border: 1px solid #aaa; border-radius: 4px;"
+            "            margin-top: 6px; padding-top: 4px; }"
+            "QGroupBox::title { subcontrol-origin: margin; left: 8px; }"
+        )
 
         # 標題
         title = QLabel("指針式流量計")
@@ -311,37 +322,36 @@ class PointerFlowMeterDisplay(QWidget):
 
         root.addWidget(self._hline())
 
-        # 錶盤
+        # ── 上排：主流量錶盤 + 旋轉錶頭（同排）─────────────────────
+        top_row = QHBoxLayout()
+        top_row.setSpacing(10)
+
+        # 左：主指針錶盤
+        gauge_group = QGroupBox("瞬時流量")
+        gauge_group.setStyleSheet(_box_style)
+        gauge_layout = QVBoxLayout(gauge_group)
+        gauge_layout.setContentsMargins(4, 4, 4, 4)
         self._gauge = GaugeWidget()
-        root.addWidget(self._gauge, alignment=Qt.AlignCenter)
+        gauge_layout.addWidget(self._gauge, alignment=Qt.AlignCenter)
+        top_row.addWidget(gauge_group)
 
-        root.addWidget(self._hline())
-
-        # 旋轉錶頭 + 累積流量（橫排）
-        mid_row = QHBoxLayout()
-        mid_row.setSpacing(12)
-
-        # 左：旋轉子錶頭
+        # 右：旋轉錶頭
         dial_group = QGroupBox("旋轉錶頭 (10L/圈)")
-        dial_group.setStyleSheet(
-            "QGroupBox { color: #000000; border: 1px solid #aaa; border-radius: 4px;"
-            "            margin-top: 6px; padding-top: 6px; }"
-            "QGroupBox::title { subcontrol-origin: margin; left: 8px; }"
-        )
+        dial_group.setStyleSheet(_box_style)
         dial_layout = QVBoxLayout(dial_group)
         dial_layout.setContentsMargins(4, 4, 4, 4)
         self._totalizer = TotalizerDial()
         dial_layout.addWidget(self._totalizer, alignment=Qt.AlignCenter)
-        mid_row.addWidget(dial_group)
+        top_row.addWidget(dial_group)
 
-        # 右：累積流量
+        root.addLayout(top_row)
+        root.addWidget(self._hline())
+
+        # ── 下排：累積流量 ────────────────────────────────────────────
         vol_box = QGroupBox("累積流量")
-        vol_box.setStyleSheet(
-            "QGroupBox { color: #000000; border: 1px solid #aaa; border-radius: 4px;"
-            "            margin-top: 6px; padding-top: 6px; }"
-            "QGroupBox::title { subcontrol-origin: margin; left: 8px; }"
-        )
+        vol_box.setStyleSheet(_box_style)
         vol_layout = QHBoxLayout(vol_box)
+        vol_layout.setContentsMargins(8, 4, 8, 4)
         self._vol_lbl = QLabel("00000.00")
         self._vol_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self._vol_lbl.setFont(QFont("Consolas", 28, QFont.Bold))
@@ -350,10 +360,11 @@ class PointerFlowMeterDisplay(QWidget):
         unit_lbl.setFont(QFont("Microsoft YaHei", 12))
         unit_lbl.setStyleSheet("color: #000000;")
         unit_lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        vol_layout.addStretch()
         vol_layout.addWidget(self._vol_lbl)
         vol_layout.addWidget(unit_lbl)
-        mid_row.addWidget(vol_box)
-        root.addLayout(mid_row)
+        vol_layout.addStretch()
+        root.addWidget(vol_box)
 
         # 狀態列
         status_row = QHBoxLayout()
@@ -372,7 +383,8 @@ class PointerFlowMeterDisplay(QWidget):
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
 
-        normal_style = self._BTN_STYLE.format(bg="#e0e0e0", hv="#c8c8c8", pr="#b0b0b0")
+        normal_style = self._BTN_STYLE.format(
+            bg="#e0e0e0", hv="#c8c8c8", pr="#b0b0b0")
 
         self._start_btn = QPushButton("啟動")
         self._start_btn.setFixedHeight(46)
@@ -452,7 +464,7 @@ class PointerFlowMeterDisplay(QWidget):
                               min(self.FLOW_RATE_MAX, target_rate))
             instant = max(0.0, target_rate + random.gauss(0, 0.3))
             with self._lock:
-                self._flow_rate    = instant
+                self._flow_rate = instant
                 self._total_volume += instant * tick / 60.0
             time.sleep(tick)
 
@@ -460,7 +472,7 @@ class PointerFlowMeterDisplay(QWidget):
 
     def _refresh(self):
         with self._lock:
-            rate   = self._flow_rate
+            rate = self._flow_rate
             volume = self._total_volume
 
         self._gauge.set_target(rate)
@@ -476,6 +488,7 @@ def main():
     app.setFont(QFont("Microsoft YaHei", 9))
     win = PointerFlowMeterDisplay()
     win.show()
+    win.resize(460, 755)
     sys.exit(app.exec_())
 
 
